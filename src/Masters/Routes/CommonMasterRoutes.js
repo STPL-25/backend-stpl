@@ -41,6 +41,8 @@ const scopePaymentBankWrites = async (req, res, next) => {
 // IMPORTANT: Place specific routes BEFORE parameterized routes
 commonMasterRouter.post("/hierarchy-data",  CommonMasterControllers.getAllMasterDataByHierarchy);
 commonMasterRouter.post("/getRequiredMasterForOptions", attachHierarchyScope, CommonMasterControllers.getRequiredMasterForOptions);
+// Product pickers search by keyword instead of downloading every product (see Masters/productSearch.js).
+commonMasterRouter.post("/searchProductOptions", CommonMasterControllers.searchProductOptions);
 
 
 // Parameterized routes (place after specific routes)

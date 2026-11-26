@@ -1,4 +1,5 @@
 import RfqRepository from "../repository/Rfq.repository.js";
+import PurchaseTeamService from "./PurchaseTeam.service.js";
 import { sendRfqRequestEmail, notifySupplier } from "../../Utils/Notify/notifyClient.js";
 
 const SUPPLIER_PORTAL_URL = process.env.SUPPLIER_PORTAL_URL || "http://localhost:5173/supplier";
@@ -17,9 +18,33 @@ class RfqService {
    * instead of losing the request.
    */
   static async createRfq(body, ecno) {
+    await this.assertPoWorkflowConfigured(body);
     const created = await this.repo.createRfq({ ...body, created_by: ecno });
     const emails = await this.emailSuppliers({ rfq_sno: created.rfq_sno, kind: "request", by: ecno });
     return { ...created, emails };
+  }
+
+  /**
+   * An RFQ can only ever end as a supplier quotation, and that needs a Purchase Order approval workflow for the
+   * scope (sp_nt_TakeRfqResponse, THROW 53139). Without this the suppliers were mailed, quoted, and only then did
+   * "Take as final" fail. Refuse up front, before anyone is e-mailed.
+   * If the check itself cannot run (e.g. sql/159 not applied yet) it does NOT block: the Take step still enforces it.
+   */
+  static async assertPoWorkflowConfigured(body) {
+    const scope = {};
+    for (const key of ["com_sno", "div_sno", "brn_sno", "dept_sno"]) {
+      const n = Number(body?.[key]);
+      if (!Number.isInteger(n) || n <= 0) return; // scope unknown here - leave it to the procedures
+      scope[key] = n;
+    }
+    let check;
+    try {
+      check = await PurchaseTeamService.checkPoWorkflow(scope);
+    } catch (error) {
+      console.error("PO workflow pre-check skipped:", error.message);
+      return;
+    }
+    if (!check.configured) throw badRequest(check.message);
   }
 
   static getRfqs(prBasicSno, prNo) {

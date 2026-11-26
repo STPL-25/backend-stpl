@@ -14,13 +14,16 @@ PurchaseTeamRouter.get("/getVendorDrivenApprovedPRs", PurchaseTeamController.get
 
 
 // Approved vendors
-PurchaseTeamRouter.get("/getApprovedVendors",  PurchaseTeamController.getApprovedVendors);
+// a supplier registered for one company is offered only to users who may see that company (sql/164)
+PurchaseTeamRouter.get("/getApprovedVendors", attachHierarchyScope, PurchaseTeamController.getApprovedVendors);
 
 // Supplier quotation
 PurchaseTeamRouter.post("/createSupplierQuotation", upload.any(), PurchaseTeamController.createSupplierQuotation);
 PurchaseTeamRouter.post("/updateSupplierQuotation", upload.any(), PurchaseTeamController.updateSupplierQuotation);
 PurchaseTeamRouter.get("/getSupplierQuotations/:prBasicSno/:pr_no", PurchaseTeamController.getSupplierQuotations);
 PurchaseTeamRouter.get("/getQuotationSupplyInfo", PurchaseTeamController.getQuotationSupplyInfo);
+// Is a PO approval workflow configured for this scope? (quotation / RFQ cannot be raised without one - sql/159)
+PurchaseTeamRouter.get("/checkPoWorkflow", PurchaseTeamController.checkPoWorkflow);
 PurchaseTeamRouter.post("/selectQuotation", PurchaseTeamController.selectQuotation);
 
 // Request For Quotation (sql/154): pick several suppliers -> they are mailed -> they quote in the supplier portal

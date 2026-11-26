@@ -1,3 +1,5 @@
+import { validateCompanyFormat, normalizeCompanyRecord } from "./companyRules.js";
+
 // Server-side mirror of the "require" flags in
 // nt-frontend-stpl/src/FieldDatas/Data.tsx (useXxxMasterFields). The client
 // check alone is not enforcement — anyone can call the API directly, so the
@@ -96,6 +98,17 @@ function isBlank(value) {
   return value === undefined || value === null || (typeof value === "string" && value.trim() === "");
 }
 
+// Format / consistency checks beyond "is it filled in" (PAN, GSTIN, TAN, CIN, pincode, widths ...).
+// Only masters listed here get them; every other master keeps the required-field check alone.
+const FORMAT_RULES = {
+  CompanyMaster: (row, options) => validateCompanyFormat(row, options),
+};
+
+// Identifiers are trimmed / upper-cased before they are checked and stored.
+const NORMALIZERS = {
+  CompanyMaster: normalizeCompanyRecord,
+};
+
 function validateOneRow(masterField, data) {
   const required = REQUIRED_FIELDS[masterField];
   if (!required) return [];
@@ -105,10 +118,20 @@ function validateOneRow(masterField, data) {
   return [...new Set([...missing, ...conditionalMissing])];
 }
 
+/** "companymaster" -> "CompanyMaster"; an unknown name is returned as given. */
+export const canonicalMasterName = (masterField) =>
+  Object.keys(REQUIRED_FIELDS).find((key) => key.toLowerCase() === String(masterField ?? "").toLowerCase()) ?? masterField;
+
+const formatErrorsFor = (masterField, row, options) =>
+  (FORMAT_RULES[masterField]?.(row, options) ?? []).map((e) => e.message);
+
 /**
  * Validates a createMasterData request body, which is either a single
  * record object (normal Add New) or an array of records (Excel import,
  * which posts every parsed row in one request).
+ *
+ * For masters with NORMALIZERS the rows are cleaned IN PLACE first, so the
+ * caller passes the cleaned values on to the stored procedure.
  */
 export function validateMasterCreate(masterField, body) {
   const rows = Array.isArray(body) ? body : [body];
@@ -119,13 +142,49 @@ export function validateMasterCreate(masterField, body) {
 
   const multiRow = rows.length > 1;
   const errors = [];
+  const normalize = NORMALIZERS[masterField];
 
   rows.forEach((row, index) => {
+    if (normalize) normalize(row);
+    const rowLabel = multiRow ? `Row ${index + 1}: ` : "";
     const missing = validateOneRow(masterField, row);
     if (missing.length > 0) {
       errors.push(multiRow ? `Row ${index + 1}: missing ${missing.join(", ")}` : `Missing required field${missing.length > 1 ? "s" : ""}: ${missing.join(", ")}`);
     }
+    for (const message of formatErrorsFor(masterField, row)) errors.push(`${rowLabel}${message}`);
   });
 
+  return { valid: errors.length === 0, errors };
+}
+
+/**
+ * Validates an update body. Updates used to go straight to the stored procedure with no
+ * checks at all; only masters with FORMAT_RULES are checked here (the rest are unchanged).
+ * The body may be partial: a field that is absent is left alone, one that is present is
+ * checked and - if the master requires it - cannot be blanked.
+ */
+export function validateMasterUpdate(masterFieldRaw, body) {
+  // The update route matches the master name case-insensitively (see CommonMasterRepo.updateProcedureMap),
+  // so the rules must too - "companymaster" must not be a way around them.
+  const masterField = canonicalMasterName(masterFieldRaw);
+  if (!FORMAT_RULES[masterField] || !body || typeof body !== "object") return { valid: true, errors: [] };
+
+  NORMALIZERS[masterField]?.(body);
+  const errors = [];
+
+  const blanked = (REQUIRED_FIELDS[masterField] ?? []).filter(
+    (field) => Object.prototype.hasOwnProperty.call(body, field) && isBlank(body[field])
+  );
+  if (blanked.length > 0) errors.push(`Cannot be blank: ${blanked.join(", ")}`);
+
+  // GST / TAN / CIN: required unless GST is explicitly not applicable (same rule as create).
+  if (body.is_gst_applicable === "Y") {
+    const blankedConditional = (CONDITIONAL_RULES[masterField]?.(body) ?? []).filter((field) =>
+      Object.prototype.hasOwnProperty.call(body, field)
+    );
+    if (blankedConditional.length > 0) errors.push(`Cannot be blank: ${blankedConditional.join(", ")}`);
+  }
+
+  errors.push(...formatErrorsFor(masterField, body, { partial: true }));
   return { valid: errors.length === 0, errors };
 }

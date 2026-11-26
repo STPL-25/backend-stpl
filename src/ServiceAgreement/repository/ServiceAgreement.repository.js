@@ -195,9 +195,7 @@ class ServiceAgreementRepository {
     try {
       const request = mssqlPool.request();
       request.input("po_basic_sno", mssql.Int, po_basic_sno);
-      const result = await request.query(
-        "SELECT vendor_sno FROM dbo.po_request_info WHERE po_basic_sno = @po_basic_sno"
-      );
+      const result = await request.execute("sp_nt_GetPoVendorSno");
       return result.recordset?.[0]?.vendor_sno ?? null;
     } catch (error) {
       throw new Error(`Database error: ${error.message}`);

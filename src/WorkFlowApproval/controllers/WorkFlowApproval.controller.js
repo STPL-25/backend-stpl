@@ -13,7 +13,7 @@ class WorkFlowApprovalController {
       res.status(201).json({ success: true, message: "Workflow saved successfully", data: result });
     } catch (error) {
       console.log(error)
-      res.status(500).json({ success: false, error: error.message });
+      res.status(error.statusCode || 500).json({ success: false, error: error.message });
     }
   }
 
@@ -149,7 +149,7 @@ class WorkFlowApprovalController {
       await invalidateCacheByPattern(req.redisClient, "wf:by_entity:*");
       res.json({ success: true, message: "Workflow updated", data: result });
     } catch (error) {
-      res.status(500).json({ success: false, error: error.message });
+      res.status(error.statusCode || 500).json({ success: false, error: error.message });
     }
   }
 
@@ -192,7 +192,7 @@ class WorkFlowApprovalController {
       await invalidateCache(req.redisClient, "wf:workflows", `wf:types:${req.body.workflow_id}`);
       res.status(201).json({ success: true, message: "Workflow type saved", data: result });
     } catch (error) {
-      res.status(500).json({ success: false, error: error.message });
+      res.status(error.statusCode || 500).json({ success: false, error: error.message });
     }
   }
 
@@ -203,7 +203,7 @@ class WorkFlowApprovalController {
       await invalidateCache(req.redisClient, "wf:workflows", `wf:types:${req.body.workflow_id}`);
       res.json({ success: true, message: "Workflow type updated", data: result });
     } catch (error) {
-      res.status(500).json({ success: false, error: error.message });
+      res.status(error.statusCode || 500).json({ success: false, error: error.message });
     }
   }
 

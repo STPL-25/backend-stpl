@@ -3,6 +3,8 @@ import KycController from "../controllers/Kyc.controller.js";
 import { ftpUploader, upload } from "../../Utils/ImagesUpload/ImgUpload.js";
 import KYCControllers from "../controllers/Kyc.controller.js";
 import { cacheMiddleware } from "../../Middleware/redisCache.js";
+import { attachHierarchyScope } from "../../Middleware/hierarchyScope.js";
+import { StaffOnboardingRouter } from "../../SupplierOnboarding/SupplierOnboarding.routes.js";
 import VerifyController from "../../KycVerification/KycVerification.controller.js";
 import KycResubmitController from "../../KycResubmit/KycResubmit.controller.js";
 
@@ -10,12 +12,16 @@ const Kycrouter = express.Router();
 
 Kycrouter.post("/create_kyc_records", upload.any(), KycController.createKYCRecord);
 
-Kycrouter.get('/get_all_kycs', cacheMiddleware("kyc:list", 120), KYCControllers.getAllKYCRecords)
-Kycrouter.get('/get_kyc_org_mappings/:kycId', KYCControllers.getKYCOrgMappings)
+// A KYC registered through a company's onboarding link is listed only to users who may see that company (sql/164), so every list
+// and every by-id read below carries the caller's own scope. That makes the result per-user: NOT cached (it was one shared key).
+Kycrouter.get('/get_all_kycs', attachHierarchyScope, KYCControllers.getAllKYCRecords)
+Kycrouter.get('/get_kyc_org_mappings/:kycId', attachHierarchyScope, KYCControllers.getKYCOrgMappings)
 // Supplier Status screen — deliberately NOT cached: an approval that just happened must show at once.
-Kycrouter.get('/supplier_status', KYCControllers.getSupplierStatusList)
-Kycrouter.get('/supplier_status/:source/:id', KYCControllers.getSupplierStatusTimeline)
-Kycrouter.get('/supplier_details/:source/:id', KYCControllers.getSupplierFullDetails)
+Kycrouter.get('/supplier_status', attachHierarchyScope, KYCControllers.getSupplierStatusList)
+Kycrouter.get('/supplier_status/:source/:id', attachHierarchyScope, KYCControllers.getSupplierStatusTimeline)
+Kycrouter.get('/supplier_details/:source/:id', attachHierarchyScope, KYCControllers.getSupplierFullDetails)
+// Supplier onboarding links: choose the companies, send the supplier a private link (sql/164) - /api/kyc/onboarding/*
+Kycrouter.use('/onboarding', StaffOnboardingRouter)
 // Kycrouter.get('/get_kyc_approvals', cacheMiddleware("kyc:list", 120), KYCControllers.getKycApproval)
 
 Kycrouter.get('/get_pending_approvals',  KYCControllers.getPendingApprovals)
@@ -36,7 +42,7 @@ Kycrouter.post('/verify_msme', VerifyController.verifyUdyam)
 Kycrouter.post('/verify_bank_account', VerifyController.verifyBank)
 Kycrouter.post('/verify_ifsc', VerifyController.verifyIfsc)
 Kycrouter.post('/check_duplicate', VerifyController.checkDuplicate)
-Kycrouter.get('/verification_data/:kycId', KYCControllers.getVerificationData)
+Kycrouter.get('/verification_data/:kycId', attachHierarchyScope, KYCControllers.getVerificationData)
 
 export default Kycrouter;
 

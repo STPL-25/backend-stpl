@@ -1,7 +1,15 @@
 
 import mssql from "mssql";
 import { initializeDatabase } from "../../Dbconnections/Dbconnections.js";
+import { searchProductOptions as filterProductOptions } from "../productSearch.js";
 let mssqlPool = await initializeDatabase();
+
+// The active product list in option shape, kept briefly in memory so a keyword search (one request per
+// pause in typing) does not re-run the 4-table join every time. Dropped whenever a product is created,
+// edited or deleted through the masters API; the TTL is only a backstop for changes made elsewhere.
+const PRODUCT_OPTIONS_TTL_MS = 30_000;
+let productOptionsCache = { at: 0, options: null, loading: null };
+const invalidateProductOptionsCache = () => { productOptionsCache = { at: 0, options: null, loading: null }; };
 
 class CommonMasterRepo {
     constructor() {
@@ -221,6 +229,8 @@ class CommonMasterRepo {
         'CompanyMaster', 'DivisionMaster', 'BranchMaster', 'DeptMaster', 'WarehouseLocationMaster',
         // a company's bank accounts are only listed to users who may see that company (sql/138)
         'PaymentBankMaster',
+        // an approved supplier registered for one company is offered only to users who may see that company (sql/164)
+        'VendorMaster',
     ]);
 
     async getAllCommonMasters(masterField, hierarchyJson) {
@@ -267,6 +277,7 @@ class CommonMasterRepo {
             }
 
             const result = await this.executeStoredProcedure(storedProcedure, data);
+            if (String(masterField).toLowerCase() === 'productmaster') invalidateProductOptionsCache();
             console.log(result)
             return result;
         } catch (error) {
@@ -284,6 +295,7 @@ class CommonMasterRepo {
             }
 
             const result = await this.executeStoredProcedure(storedProcedure, { id, ...data });
+            if (String(masterField).toLowerCase() === 'productmaster') invalidateProductOptionsCache();
             return result;
         } catch (error) {
             throw new Error(`Error updating ${masterField}: ${error.message}`);
@@ -293,16 +305,24 @@ class CommonMasterRepo {
     async deleteCommonMaster(id, masterField) {
         try {
             const storedProcedure = this.deleteProcedureMap[masterField.toLowerCase()];
-            
+
             if (!storedProcedure) {
                 throw new Error(`Invalid master field: ${masterField}`);
             }
 
             const result = await this.executeStoredProcedure(storedProcedure, { id });
+            if (masterField.toLowerCase() === 'productmaster') invalidateProductOptionsCache();
             return result;
         } catch (error) {
             throw new Error(`Error deleting ${masterField}: ${error.message}`);
         }
+    }
+
+    // Every active company, ignoring the caller's org scope (sp_nt_GetCompanyRecords with no parameter is
+    // unfiltered). Only used to catch duplicates: a company outside the caller's scope still owns its
+    // GSTIN, name and prefix.
+    async getAllCompaniesUnscoped() {
+        return this.executeStoredProcedure(this.storedProcedureMap['CompanyMaster']);
     }
 
     async executeStoredProcedure(procedureName, parameters) {
@@ -329,6 +349,37 @@ class CommonMasterRepo {
             throw new Error(`Error fetching hierarchical data: ${error.message}`);
         }
     }
+// Active products in the same option shape getRequiredMasterForOptions returns for 'ProductMaster'
+// (label, value, prod_code, uom_sno, uom_name, prod_uom_con_uom_sno), cached for PRODUCT_OPTIONS_TTL_MS.
+async #getProductOptions() {
+    const c = productOptionsCache;
+    if (c.options && Date.now() - c.at < PRODUCT_OPTIONS_TTL_MS) return c.options;
+    if (c.loading) return c.loading;
+    const loading = (async () => {
+        const rows = await this.executeStoredProcedure(this.storedProcedureMap['ProductMaster']);
+        return this.#transformToOptions(rows, 'ProductMaster');
+    })();
+    c.loading = loading;
+    try {
+        const options = await loading;
+        // Only store the result if no product was created/edited/deleted while we were reading.
+        if (productOptionsCache === c) productOptionsCache = { at: Date.now(), options, loading: null };
+        return options;
+    } finally {
+        if (productOptionsCache === c) c.loading = null;
+    }
+}
+
+// Keyword search for the product pickers: returns { items, total } with at most `limit` options.
+// See ../productSearch.js for the matching rules.
+async searchProductOptions({ q, limit, ids } = {}) {
+    try {
+        return filterProductOptions(await this.#getProductOptions(), { q, limit, ids });
+    } catch (error) {
+        throw new Error(`Error searching products: ${error.message}`);
+    }
+}
+
 async getRequiredMasterForOptions(masterFields, hierarchyJson) {
     try {
         if (!Array.isArray(masterFields) || masterFields.length === 0) {

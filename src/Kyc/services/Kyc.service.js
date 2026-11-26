@@ -64,15 +64,24 @@ class KYCServices {
     return this.kycRepository.getKYCOrgMappings(kycBasicInfoSno);
   }
 
-  static getAllKycRecord() {
-    return this.kycRepository.getAllKYCRecords();
+  static getAllKycRecord(hierarchyJson) {
+    return this.kycRepository.getAllKYCRecords(hierarchyJson);
+  }
+
+  /** 404 (not 403 - do not confirm it exists) when this KYC is registered only for companies the caller cannot see. */
+  static async assertKycVisible(kycBasicInfoSno, hierarchyJson) {
+    if (!(await this.kycRepository.isKycVisible(kycBasicInfoSno, hierarchyJson))) {
+      const error = new Error("Supplier not found");
+      error.statusCode = 404;
+      throw error;
+    }
   }
   static getKycApproval(ecno) {
     return this.kycRepository.getKycApproval(ecno);
   }
 
-  static getSupplierStatusList() {
-    return this.kycRepository.getSupplierStatusList();
+  static getSupplierStatusList(hierarchyJson) {
+    return this.kycRepository.getSupplierStatusList(hierarchyJson);
   }
 
   static async getSupplierStatusTimeline(source, recordId) {

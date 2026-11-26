@@ -17,8 +17,8 @@ class NonStaffUserRepository {
     }
   }
 
-  // login_id is generated server-side by the stored procedure (dbo.seq_nonstaff_login_id) —
-  // never accepted from the caller, so it can't collide with a staff ecno.
+  // login_id is generated server-side by the stored procedure (designation prefix + running
+  // number, e.g. IA003) — never accepted from the caller, so it can't collide with a staff ecno.
   async createLogin({ full_name, designation_sno, email, phone, password_hash, created_by }) {
     return this.executeStoredProcedure("sp_nt_CreateNonStaffLogin", {
       full_name, designation_sno, email, phone, password_hash, created_by,

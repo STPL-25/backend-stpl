@@ -1,5 +1,22 @@
 import CommonMasterServices from "../Services/CommonMasterServices.js";
-import { validateMasterCreate } from "../validation/masterValidation.js";
+import { validateMasterCreate, validateMasterUpdate, canonicalMasterName } from "../validation/masterValidation.js";
+import { findCompanyConflicts } from "../validation/companyRules.js";
+
+// A company's GSTIN, name and prefix each identify one company. Checked against EVERY active company
+// (not just the caller's org scope), and - for an Excel import - against the earlier rows of the same file.
+// `ownSno` is the company being edited, so it does not clash with itself.
+const companyConflictErrors = async (body, ownSno = null) => {
+  const pool = [...(await CommonMasterServices.getAllCompaniesUnscoped())];
+  const rows = Array.isArray(body) ? body : [body];
+  const errors = [];
+  rows.forEach((row, index) => {
+    for (const conflict of findCompanyConflicts(row, pool, ownSno)) {
+      errors.push(rows.length > 1 ? `Row ${index + 1}: ${conflict.message}` : conflict.message);
+    }
+    pool.push({ com_sno: `new-${index}`, com_name: row?.com_name, com_prefix: row?.com_prefix, add_gst: row?.add_gst });
+  });
+  return errors;
+};
 
 // Some stored procedures (e.g. sp_nt_CreateProductRecord) report a rejected
 // save as a normal recordset — rows with Status/Stat = 'Failed' plus an
@@ -79,6 +96,13 @@ class CommonMasterControllers {
         });
       }
 
+      if (masterField === "CompanyMaster") {
+        const clashes = await companyConflictErrors(req.body);
+        if (clashes.length > 0) {
+          return res.status(422).json({ success: false, error: clashes.join("; "), fields: clashes });
+        }
+      }
+
       const data = await CommonMasterServices.createCommonMaster(
         masterField,
         req.body
@@ -117,6 +141,20 @@ class CommonMasterControllers {
   static async updateMasterData(req, res) {
     try {
       const { id, masterField } = req.params;
+
+      // Same field rules as create (PAN / GSTIN / TAN / CIN / pincode ...). Only masters that have
+      // format rules are checked; the rest go straight through as before.
+      const { valid, errors } = validateMasterUpdate(masterField, req.body);
+      if (!valid) {
+        return res.status(422).json({ success: false, error: errors.join("; "), fields: errors });
+      }
+      if (canonicalMasterName(masterField) === "CompanyMaster") {
+        const clashes = await companyConflictErrors(req.body, id);
+        if (clashes.length > 0) {
+          return res.status(422).json({ success: false, error: clashes.join("; "), fields: clashes });
+        }
+      }
+
       const data = await CommonMasterServices.updateCommonMaster(
         id,
         masterField,
@@ -192,6 +230,18 @@ class CommonMasterControllers {
         success: false,
         error: error.message,
       });
+    }
+  }
+
+  // Keyword search for the product pickers. Body: { q?: string, limit?: number (1-100, default 50), ids?: (string|number)[] }.
+  // Responds { success, data: { items: [{label, value, prod_code, uom_sno, uom_name, prod_uom_con_uom_sno}], total } }.
+  static async searchProductOptions(req, res) {
+    try {
+      const { q, limit, ids } = req.body ?? {};
+      const data = await CommonMasterServices.searchProductOptions({ q, limit, ids });
+      res.json({ success: true, data });
+    } catch (error) {
+      res.status(500).json({ success: false, error: error.message });
     }
   }
 

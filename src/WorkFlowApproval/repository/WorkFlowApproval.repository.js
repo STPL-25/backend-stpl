@@ -3,6 +3,12 @@ import { initializeDatabase } from "../../Dbconnections/Dbconnections.js";
 
 let mssqlPool = await initializeDatabase();
 
+// sql/162: a workflow would hold a company/division/branch/department that another workflow of the same
+// approval type already holds (56210), the per-approval-type lock timed out (56211), or the same scope is
+// listed twice in one new workflow (56212). The message is written for the person using the screen, so it
+// goes back as-is (HTTP 409) instead of being wrapped in "Database error [procedure]: ...".
+const WORKFLOW_SCOPE_CONFLICT_NUMBERS = new Set([56210, 56211, 56212]);
+
 class WorkFlowApprovalRepository {
   async #executeIntQuery(procedureName, paramName, value) {
     try {
@@ -37,6 +43,12 @@ class WorkFlowApprovalRepository {
         error?.message ||
         error?.toString() ||
         "Unknown DB error";
+      const sqlNumber = error?.number ?? error?.originalError?.info?.number;
+      if (WORKFLOW_SCOPE_CONFLICT_NUMBERS.has(sqlNumber)) {
+        const conflict = new Error(detail);
+        conflict.statusCode = 409;
+        throw conflict;
+      }
       throw new Error(`Database error [${procedureName}]: ${detail}`);
     }
   }

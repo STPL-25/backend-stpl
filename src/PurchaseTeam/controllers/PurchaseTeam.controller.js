@@ -31,7 +31,7 @@ class PurchaseTeamController {
   // ── GET APPROVED VENDORS ────────────────────────────────────────────────
   static async getApprovedVendors(req, res) {
     try {
-      const data = await PurchaseTeamService.getApprovedVendors(req.query);
+      const data = await PurchaseTeamService.getApprovedVendors(req.query, req.hierarchyJson);
       res.json({ success: true, data });
     } catch (error) {
       res.status(500).json({ success: false, error: error.message });
@@ -81,7 +81,25 @@ class PurchaseTeamController {
       res.json({ success: true, data, message: "Supplier quotation created" });
     } catch (error) {
       console.log(error);
-      res.status(500).json({ success: false, error: error.message });
+      // error.status is set for business-rule failures (e.g. no PO workflow configured) -> 400, not a server fault.
+      res.status(error.status ?? 500).json({ success: false, error: error.message, ...(error.code && { code: error.code }) });
+    }
+  }
+
+  // Pre-flight for the Purchase screen: can a quotation / RFQ be raised in this scope at all?
+  static async checkPoWorkflow(req, res) {
+    try {
+      const scope = {};
+      for (const key of ["com_sno", "div_sno", "brn_sno", "dept_sno"]) {
+        const n = Number(req.query[key]);
+        if (!Number.isInteger(n) || n <= 0) return res.status(400).json({ success: false, error: `${key} required` });
+        scope[key] = n;
+      }
+      const data = await PurchaseTeamService.checkPoWorkflow(scope);
+      res.json({ success: true, data });
+    } catch (error) {
+      console.log(error);
+      res.status(error.status ?? 500).json({ success: false, error: error.message });
     }
   }
 

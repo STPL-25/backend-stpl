@@ -97,4 +97,12 @@ function sendKycResubmitEmail({ to, companyName, reason, link, expiresAt }) {
   return callEmailApi("kyc-resubmit", { to, companyName, reason, link, expiresAt });
 }
 
-export { sendSupplierInviteEmail, sendNonStaffInviteEmail, sendPOGeneratedEmail, sendRfqRequestEmail, sendKycResubmitEmail, createInAppNotification, notifySupplier };
+/**
+ * The private link a new supplier uses to register (sql/164). `link` is the full https URL with its encrypted token,
+ * `companyNames` the companies the supplier is being invited for.
+ */
+function sendSupplierOnboardingEmail({ to, supplierName, companyNames, link, expiresAt, note }) {
+  return callEmailApi("supplier-onboarding", { to, supplierName, companyNames, link, expiresAt, note });
+}
+
+export { sendSupplierInviteEmail, sendNonStaffInviteEmail, sendPOGeneratedEmail, sendRfqRequestEmail, sendKycResubmitEmail, sendSupplierOnboardingEmail, createInAppNotification, notifySupplier };

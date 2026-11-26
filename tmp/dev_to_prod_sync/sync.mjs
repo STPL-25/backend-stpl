@@ -1,0 +1,291 @@
+// Dev (Non_trade_Dev) -> prod (Non_Trade) structure sync.
+//   node sync.mjs plan     : build batches + rollback script only (reads both DBs, writes NOTHING to prod)
+//   node sync.mjs dry      : run everything in ONE transaction on prod, verify, then ROLLBACK
+//   node sync.mjs commit   : same, but COMMIT only if verification is clean
+import fs from 'node:fs';
+import { sql, SCR, DEV, PROD, connect, loadCatalog, lc, key, idx, q, devToProd, normLiberal, toCreateOrAlter,
+  structFn, colDef, indexDdl, fkDdl, checkDdl, isAuto, typeSql } from './lib.mjs';
+
+const MODE = process.argv[2] ?? 'plan';
+if (!['plan', 'dry', 'commit'].includes(MODE)) throw new Error('mode must be plan|dry|commit');
+const OUT = 'E:/non_trade_new1/backend-stpl/sql/backups';
+const TAG = '2026-11-12';
+
+const devP = await connect(DEV), prodP = await connect(PROD);
+const dc = await loadCatalog((s) => devP.request().query(s));
+const pc = await loadCatalog((s) => prodP.request().query(s));
+const stockRows = (await devP.request().query(`SELECT stock_type_name, stock_type_desc, is_system, is_active, created_by FROM dbo.stock_type_master WHERE is_system='Y' ORDER BY stock_type_sno`)).recordset;
+console.log(`source=${dc.ident[0].db}  target=${pc.ident[0].db}  server=${pc.ident[0].srv}  mode=${MODE}`);
+if (pc.ident[0].db !== PROD || dc.ident[0].db !== DEV) throw new Error('unexpected database names');
+
+// ------------------------------------------------------------------ plan
+const SKIP_TABLES = [/^bk_/i];                                  // Dev-only backup tables
+const batches = [];
+const add = (phase, label, text, qi = 1, an = 1) => batches.push({ phase, label, sql: text, qi, an });
+const dT = idx(dc.tables, 'name'), pT = idx(pc.tables, 'name');
+const newTables = dc.tables.filter((t) => !pT.has(lc(t.name)) && !SKIP_TABLES.some((r) => r.test(t.name)));
+const newTn = new Set(newTables.map((t) => lc(t.name)));
+const colsOf = (cat, tbl) => cat.columns.filter((c) => lc(c.tbl) === lc(tbl)).sort((a, b) => a.column_id - b.column_id);
+
+// 1. new tables (columns, defaults, PK, UQ inline)
+for (const t of newTables) {
+  const defs = colsOf(dc, t.name).map((c) => colDef(c));
+  const cons = dc.indexes.filter((i) => lc(i.tbl) === lc(t.name) && (i.is_primary_key || i.is_unique_constraint)).map((i) => indexDdl(i));
+  add('1-tables', `CREATE TABLE ${t.name}`, `CREATE TABLE ${q(t.sch)}.${q(t.name)} (\n  ${[...defs, ...cons].join(',\n  ')}\n);`);
+}
+// 2. checks + plain indexes on new tables
+for (const c of dc.checks.filter((c) => newTn.has(lc(c.tbl)))) add('2-new-table-checks', `CHECK ${c.tbl}.${c.name}`, checkDdl(c));
+for (const i of dc.indexes.filter((i) => newTn.has(lc(i.tbl)) && !i.is_primary_key && !i.is_unique_constraint)) add('3-new-table-indexes', `INDEX ${i.tbl}.${i.name}`, indexDdl(i));
+// 3. seed the built-in stock types (subcategory procs reject anything not in this master)
+{
+  const vals = stockRows.map((r) => `(${[r.stock_type_name, r.stock_type_desc, r.is_system, r.is_active, r.created_by].map((v) => (v == null ? 'NULL' : `N'${String(v).replace(/'/g, "''")}'`)).join(', ')})`).join(',\n  ');
+  add('4-seed', 'seed stock_type_master (built-in types only)', `INSERT INTO dbo.stock_type_master (stock_type_name, stock_type_desc, is_system, is_active, created_by)\nVALUES\n  ${vals};`);
+}
+// 4. new columns on existing tables
+const pCols = idx(pc.columns, 'tbl', 'col');
+const missingCols = dc.columns.filter((c) => pT.has(lc(c.tbl)) && !pCols.has(key(c, 'tbl', 'col')));
+const missingByTbl = new Map();
+for (const c of missingCols) (missingByTbl.get(c.tbl) ?? missingByTbl.set(c.tbl, []).get(c.tbl)).push(c);
+for (const [tbl, cols] of missingByTbl) {
+  cols.sort((a, b) => a.column_id - b.column_id);
+  add('5-add-columns', `ADD ${cols.length} column(s) to ${tbl}`, `ALTER TABLE dbo.${q(tbl)} ADD\n  ${cols.map((c) => colDef(c)).join(',\n  ')};`);
+}
+// 5. column alterations on existing columns (expected: relax NULL / widen to nvarchar only)
+const EXPECTED_ALTER = new Set(['service_agreement.vendor_sno', 'nt_notifications.title', 'nt_notifications.message', 'nt_notification_history.title', 'nt_notification_history.message']);
+const alterCols = [];
+for (const d of dc.columns) {
+  const p = pCols.get(key(d, 'tbl', 'col'));
+  if (!p) continue;
+  const diff = ['typ', 'max_length', 'precision', 'scale', 'is_nullable'].some((f) => d[f] !== p[f]);
+  if (!diff) continue;
+  const id = `${d.tbl}.${d.col}`;
+  if (!EXPECTED_ALTER.has(id)) throw new Error('unexpected column difference ' + id);
+  alterCols.push({ d, p });
+  add('6-alter-columns', `ALTER COLUMN ${id}`, `ALTER TABLE dbo.${q(d.tbl)} ALTER COLUMN ${q(d.col)} ${typeSql(d)} ${d.is_nullable ? 'NULL' : 'NOT NULL'};`);
+}
+// 6. drop prod constraints that Dev replaced
+const dropped = [];
+{
+  const ck = pc.checks.find((k) => lc(k.tbl) === 'subcategory_master' && /subcat_stock_type/i.test(k.definition));
+  if (!ck) throw new Error('prod subcategory_master stock-type CK not found');
+  dropped.push({ kind: 'CK', tbl: 'subcategory_master', name: ck.name, definition: ck.definition });
+  add('7-drop-replaced', `DROP CHECK ${ck.name} (replaced by FK to stock_type_master)`, `ALTER TABLE dbo.subcategory_master DROP CONSTRAINT ${q(ck.name)};`);
+  const uq = pc.indexes.find((i) => lc(i.tbl) === 'nt_supplier_login' && i.is_unique_constraint && lc(i.key_cols) === 'login_email');
+  if (!uq) throw new Error('prod UQ(login_email) on nt_supplier_login not found');
+  dropped.push({ kind: 'UQ', tbl: 'nt_supplier_login', name: uq.name, cols: 'login_email' });
+  add('7-drop-replaced', `DROP UNIQUE ${uq.name} (Dev allows shared supplier e-mails, sql/139)`, `ALTER TABLE dbo.nt_supplier_login DROP CONSTRAINT ${q(uq.name)};`);
+}
+// 7. constraints / indexes missing on EXISTING tables
+const missingOf = (what) => {
+  const pset = new Set(pc[what].map((r) => structFn[what](r).toLowerCase()));
+  return dc[what].filter((r) => pT.has(lc(r.tbl)) && !pset.has(structFn[what](r).toLowerCase()));
+};
+const SKIPPED = [];
+for (const c of missingOf('checks')) {
+  if (lc(c.tbl) === 'service_agreement') { SKIPPED.push(`CHECK ${c.tbl} ${c.definition}  (prod keeps its legacy superset, status 'D' etc.)`); continue; }
+  add('8-existing-checks', `CHECK ${c.tbl}.${c.name}`, checkDdl(c));
+}
+for (const i of missingOf('indexes')) {
+  if (lc(i.tbl) === 'nt_user_permissions_json') {
+    const dup = (await prodP.request().query('SELECT TOP 1 login_id FROM dbo.nt_user_permissions_json WHERE login_id IS NOT NULL GROUP BY login_id HAVING COUNT(*)>1')).recordset;
+    if (dup.length) { SKIPPED.push(`UNIQUE INDEX ${i.name} on nt_user_permissions_json(login_id): prod still has duplicate login_id rows`); continue; }
+  }
+  add('9-existing-indexes', `INDEX ${i.tbl}.${i.name}`, indexDdl(i));
+}
+const missingDefaults = missingOf('defaults').filter((r) => !pCols.has(key(r, 'tbl', 'col')) === false);
+if (missingDefaults.length) throw new Error('defaults missing on existing columns: ' + missingDefaults.map((d) => d.tbl + '.' + d.col));
+// 8. FKs (new tables + existing)
+for (const f of dc.fks.filter((f) => newTn.has(lc(f.tbl)))) {
+  if (SKIP_TABLES.some((r) => r.test(f.ref_tbl))) continue;
+  add('10-foreign-keys', `FK ${f.tbl}.${f.name}`, fkDdl(f));
+}
+for (const f of missingOf('fks')) add('10-foreign-keys', `FK ${f.tbl}.${f.name}`, fkDdl(f));
+
+// 9. modules
+const pM = idx(pc.modules, 'name');
+const applyMods = [];
+for (const d of dc.modules) {
+  const p = pM.get(lc(d.name));
+  if (p && normLiberal(p.definition) === normLiberal(d.definition) && p.qi === d.qi && p.an === d.an) continue;
+  let text = devToProd(d.definition).replace(/\r\n/g, '\n');
+  if (lc(d.name) === 'sp_nt_approvesupplierquotation') {
+    const re = /(\n[ \t]*)@transfer_to\s+VARCHAR\(30\)\s*=\s*NULLIF\(LTRIM\(RTRIM\(JSON_VALUE\(@jsonInput,\s*'\$\.transfer_to_ecno'\)\)\),\s*''\),[ \t]*\n[ \t]*(@action\s+VARCHAR\(30\)\s*=\s*LOWER\(LTRIM\(RTRIM\(JSON_VALUE\(@jsonInput,\s*'\$\.action'\)\)\)\);)/;
+    if (!re.test(text)) throw new Error('override anchor for sp_nt_ApproveSupplierQuotation not found');
+    text = text.replace(re, (m, ind, act) =>
+      `${ind}${act}\n\n        -- kept from the Non_Trade version (2026-10-13 hotfix): the approval screen may send forward_to / backward_to\n        -- instead of transfer_to_ecno. Superset of the Dev behaviour.\n        DECLARE @transfer_to VARCHAR(30) = COALESCE(\n            CASE @action\n                WHEN 'forward'  THEN NULLIF(LTRIM(RTRIM(JSON_VALUE(@jsonInput, '$.forward_to'))), '')\n                WHEN 'backward' THEN NULLIF(LTRIM(RTRIM(JSON_VALUE(@jsonInput, '$.backward_to'))), '')\n            END,\n            NULLIF(LTRIM(RTRIM(JSON_VALUE(@jsonInput, '$.transfer_to_ecno'))), ''));`);
+  }
+  text = toCreateOrAlter(text);
+  applyMods.push({ name: d.name, type: d.type, status: p ? 'CHANGED' : 'NEW', qi: d.qi, an: d.an, text, prod: p ?? null });
+}
+const kindOrder = (m) => (m.type === 'TR' ? 3 : m.type === 'P' ? 2 : 1);   // views/functions, then procs, then triggers
+for (const m of applyMods.sort((a, b) => kindOrder(a) - kindOrder(b))) add(`11-modules-${kindOrder(m)}`, `${m.status} ${m.type} ${m.name}`, m.text, m.qi ? 1 : 0, m.an ? 1 : 0);
+// 10. refresh views (stale metadata after base-table column adds)
+add('12-refresh-views', 'sp_refreshview on all user views', `
+DECLARE @v NVARCHAR(300), @n INT = 0, @bad NVARCHAR(MAX) = N'';
+DECLARE cv CURSOR LOCAL FAST_FORWARD FOR SELECT QUOTENAME(SCHEMA_NAME(schema_id)) + N'.' + QUOTENAME(name) FROM sys.views WHERE is_ms_shipped = 0;
+OPEN cv; FETCH NEXT FROM cv INTO @v;
+WHILE @@FETCH_STATUS = 0 BEGIN
+  BEGIN TRY EXEC sys.sp_refreshview @v; SET @n += 1; END TRY BEGIN CATCH SET @bad += @v + N' ; '; END CATCH
+  FETCH NEXT FROM cv INTO @v;
+END
+CLOSE cv; DEALLOCATE cv;
+SELECT @n AS refreshed, @bad AS failed;`);
+
+// ------------------------------------------------------------------ rollback script
+const rb = [`-- ROLLBACK for the ${TAG} Dev -> Non_Trade structure sync (run against Non_Trade, top to bottom).`,
+  `-- 1) restores the previous text of every CHANGED module, 2) drops every NEW module, 3) undoes constraint/column changes, 4) drops the new tables.`,
+  `-- Steps 3-4 destroy any data written to the new columns/tables since the sync. ALTER COLUMN back to varchar can lose non-Latin text.`, 'GO'];
+const setOpts = (qi, an) => `SET QUOTED_IDENTIFIER ${qi ? 'ON' : 'OFF'};\nSET ANSI_NULLS ${an ? 'ON' : 'OFF'};\nGO`;
+const kind = { P: 'PROCEDURE', V: 'VIEW', FN: 'FUNCTION', IF: 'FUNCTION', TF: 'FUNCTION', TR: 'TRIGGER' };
+for (const m of applyMods.filter((m) => m.status === 'NEW').reverse()) rb.push(`DROP ${kind[m.type]} IF EXISTS dbo.${q(m.name)};\nGO`);
+for (const m of applyMods.filter((m) => m.status === 'CHANGED')) rb.push(setOpts(m.prod.qi, m.prod.an), toCreateOrAlter(m.prod.definition.replace(/\r\n/g, '\n')), 'GO');
+rb.push(setOpts(1, 1));
+for (const f of [...dc.fks.filter((f) => newTn.has(lc(f.tbl))), ...missingOf('fks')].reverse()) rb.push(`IF OBJECT_ID(N'dbo.${f.name}') IS NOT NULL ALTER TABLE dbo.${q(f.tbl)} DROP CONSTRAINT ${q(f.name)};\nGO`);
+for (const i of missingOf('indexes').filter((i) => !SKIPPED.some((s) => s.includes(i.name)))) rb.push(`DROP INDEX IF EXISTS ${q(i.name)} ON dbo.${q(i.tbl)};\nGO`);
+for (const c of missingOf('checks').filter((c) => lc(c.tbl) !== 'service_agreement')) rb.push(`ALTER TABLE dbo.${q(c.tbl)} DROP CONSTRAINT IF EXISTS ${q(c.name)};\nGO`);
+for (const [tbl, cols] of missingByTbl) {
+  for (const c of cols.filter((c) => c.df_def != null)) rb.push(`ALTER TABLE dbo.${q(tbl)} DROP CONSTRAINT IF EXISTS ${q(c.df_name)};\nGO`);
+  rb.push(`ALTER TABLE dbo.${q(tbl)} DROP COLUMN ${cols.map((c) => q(c.col)).join(', ')};\nGO`);
+}
+for (const { d, p } of alterCols) rb.push(`ALTER TABLE dbo.${q(d.tbl)} ALTER COLUMN ${q(d.col)} ${typeSql(p)} ${p.is_nullable ? 'NULL' : 'NOT NULL'};   -- fails if NULLs were written\nGO`);
+for (const x of dropped) rb.push(x.kind === 'CK'
+  ? `ALTER TABLE dbo.${q(x.tbl)} ADD CONSTRAINT ${q(x.name)} CHECK ${x.definition};\nGO`
+  : `ALTER TABLE dbo.${q(x.tbl)} ADD CONSTRAINT ${q(x.name)} UNIQUE (${q(x.cols)});   -- fails if two logins now share an e-mail\nGO`);
+for (const t of [...newTables].reverse()) rb.push(`DROP TABLE IF EXISTS dbo.${q(t.name)};\nGO`);
+
+fs.writeFileSync(`${OUT}/dev_to_non_trade_sync_${TAG}_ROLLBACK.sql`, rb.join('\n') + '\n');
+fs.writeFileSync(`${OUT}/dev_to_non_trade_sync_${TAG}_batches.json`, JSON.stringify(batches, null, 1));
+
+const phases = {};
+for (const b of batches) phases[b.phase] = (phases[b.phase] ?? 0) + 1;
+console.log('\nplan:', JSON.stringify(phases));
+console.log(`new tables: ${newTables.length}; new columns on existing tables: ${missingCols.length}; modules: ${applyMods.filter((m) => m.status === 'NEW').length} new + ${applyMods.filter((m) => m.status === 'CHANGED').length} changed`);
+console.log('skipped by design:'); for (const s of SKIPPED) console.log('  -', s);
+console.log('  - table(s) not copied:', dc.tables.filter((t) => SKIP_TABLES.some((r) => r.test(t.name))).map((t) => t.name).join(', '));
+console.log(`rollback + batches saved under ${OUT}  (${TAG})`);
+if (MODE === 'plan') { await devP.close(); await prodP.close(); process.exit(0); }
+
+// ------------------------------------------------------------------ execute in ONE transaction
+const tx = new sql.Transaction(prodP);
+const t0 = Date.now();
+await tx.begin();
+const run = (text) => new sql.Request(tx).batch(text);
+const rq = (text) => new sql.Request(tx).query(text);
+let ok = false; let report = {};
+try {
+  await run('SET LOCK_TIMEOUT 20000; SET XACT_ABORT OFF;');
+  const before = (await rq(Q_ROWS())).recordset;
+  let cur = { qi: 1, an: 1 }, applied = 0;
+  const setSess = async (qi, an) => { if (cur.qi !== qi || cur.an !== an) { await run(`SET QUOTED_IDENTIFIER ${qi ? 'ON' : 'OFF'}; SET ANSI_NULLS ${an ? 'ON' : 'OFF'};`); cur = { qi, an }; } };
+  const retry = [];
+  for (const b of batches) {
+    const isMod = b.phase.startsWith('11-modules-1') || b.phase.startsWith('11-modules-2') || b.phase.startsWith('11-modules-3');
+    await setSess(b.qi, b.an);
+    try {
+      const r = await run(b.sql);
+      if (b.phase === '12-refresh-views') console.log('  refresh views:', JSON.stringify(r.recordset?.[0] ?? {}));
+      applied++;
+    } catch (e) {
+      const alive = (await rq('SELECT @@TRANCOUNT AS n')).recordset[0].n;
+      if (isMod && b.phase.startsWith('11-modules-1') && alive === 1) { retry.push({ b, err: e.message }); continue; }
+      throw new Error(`[${b.phase}] ${b.label}: ${e.message}  (tran alive=${alive})`);
+    }
+  }
+  // multi-pass for views/functions that depend on each other
+  for (let pass = 2; retry.length && pass <= 8; pass++) {
+    const left = [];
+    for (const { b, err } of retry.splice(0)) {
+      await setSess(b.qi, b.an);
+      try { await run(b.sql); applied++; } catch (e) { left.push({ b, err: e.message }); }
+    }
+    retry.push(...left);
+    if (left.length) console.log(`  pass ${pass}: ${left.length} view/function(s) still waiting`);
+  }
+  if (retry.length) throw new Error('views/functions failed: ' + retry.map((r) => `${r.b.label}: ${r.err}`).join(' | '));
+  await setSess(1, 1);
+  console.log(`  applied ${applied}/${batches.length} batches in ${((Date.now() - t0) / 1000).toFixed(1)}s`);
+
+  // ---------------- in-transaction verification (catalog of prod as it would be after commit)
+  const after = await loadCatalog((s) => rq(s));
+  const v = {};
+  v.badDevRefs = after.modules.filter((m) => /non_trade_dev/i.test(m.definition ?? '')).map((m) => m.name);
+  const aM = idx(after.modules, 'name');
+  v.moduleMismatch = [];
+  for (const m of applyMods) {
+    const a = aM.get(lc(m.name));
+    if (!a) { v.moduleMismatch.push(`${m.name}: MISSING`); continue; }
+    // SQL Server stores "CREATE OR ALTER <kind>" as "CREATE   <kind>"; compare with that header unified, byte-exact otherwise
+    const hdr = (s) => s.replace(/\r\n/g, '\n').replace(/\bCREATE\s+(?:OR\s+ALTER\s+)?(?=(?:PROCEDURE|PROC|VIEW|FUNCTION|TRIGGER)\b)/gi, 'CREATE ');
+    const got = hdr(a.definition), want = hdr(m.text);
+    if (got !== want) {
+      let i = 0; while (i < got.length && i < want.length && got[i] === want[i]) i++;
+      v.moduleMismatch.push(`${m.name}: text differs at ${i} (got len ${got.length}, sent len ${want.length}) got=${JSON.stringify(got.slice(Math.max(0, i - 15), i + 25))} sent=${JSON.stringify(want.slice(Math.max(0, i - 15), i + 25))}`);
+    }
+    if (a.qi !== m.qi || a.an !== m.an) v.moduleMismatch.push(`${m.name}: QI/ANSI ${a.qi}/${a.an} != ${m.qi}/${m.an}`);
+  }
+  const leftover = [];
+  for (const d of dc.modules) {
+    const a = aM.get(lc(d.name));
+    if (!a) { leftover.push(`${d.name}: missing`); continue; }
+    if (lc(d.name) === 'sp_nt_approvesupplierquotation') continue;   // intentional superset
+    if (normLiberal(a.definition) !== normLiberal(d.definition) || a.qi !== d.qi || a.an !== d.an) leftover.push(`${d.name}: still differs from Dev`);
+  }
+  v.moduleLeftover = leftover;
+  const aT = idx(after.tables, 'name');
+  v.tablesStillMissing = dc.tables.filter((t) => !aT.has(lc(t.name)) && !SKIP_TABLES.some((r) => r.test(t.name))).map((t) => t.name);
+  const aC = idx(after.columns, 'tbl', 'col');
+  v.colsMissing = dc.columns.filter((c) => aT.has(lc(c.tbl)) && !aC.has(key(c, 'tbl', 'col'))).map((c) => `${c.tbl}.${c.col}`);
+  v.colsDiff = dc.columns.filter((c) => { const a = aC.get(key(c, 'tbl', 'col')); return a && ['typ', 'max_length', 'precision', 'scale', 'is_nullable', 'is_identity', 'is_computed'].some((f) => a[f] !== c[f]); }).map((c) => `${c.tbl}.${c.col}`);
+  for (const w of ['defaults', 'checks', 'fks', 'indexes']) {
+    const aset = new Set(after[w].map((r) => structFn[w](r).toLowerCase()));
+    v[w + 'Missing'] = dc[w].filter((r) => aT.has(lc(r.tbl)) && !aset.has(structFn[w](r).toLowerCase())).map((r) => structFn[w](r));
+  }
+  v.stockTypeRows = (await rq('SELECT COUNT(*) n FROM dbo.stock_type_master')).recordset[0].n;
+  v.subcatOrphans = (await rq(`SELECT COUNT(*) n FROM dbo.subcategory_master s WHERE NOT EXISTS (SELECT 1 FROM dbo.stock_type_master t WHERE t.stock_type_name = s.subcat_stock_type)`)).recordset[0].n;
+  const bm = new Map(before.map((r) => [lc(r.name), r.n]));
+  v.rowCountChanges = (await rq(Q_ROWS())).recordset.filter((r) => bm.has(lc(r.name)) && bm.get(lc(r.name)) !== r.n).map((r) => `${r.name}: ${bm.get(lc(r.name))} -> ${r.n}`);
+  report = v;
+  const expectedSkips = (list) => list.every((s) => /service_agreement|nt_user_permissions_json/i.test(s));
+  ok = v.badDevRefs.length === 0 && v.moduleMismatch.length === 0 && v.moduleLeftover.length === 0 && v.tablesStillMissing.length === 0 &&
+    v.colsMissing.length === 0 && v.colsDiff.length === 0 && v.defaultsMissing.length === 0 && v.stockTypeRows === 3 && v.subcatOrphans === 0 &&
+    expectedSkips(v.checksMissing) && expectedSkips(v.indexesMissing) && v.fksMissing.length === 0;
+  // ---- runtime smoke test (dry run only): read-only Get* procs that are new/changed, on Dev vs prod-in-tx
+  if (MODE === 'dry') {
+    const cands = applyMods.filter((m) => m.type === 'P' && /^(sp_nt_Get|sp_get_)/i.test(m.name) && !/XACT_ABORT\s+ON/i.test(m.text) && !/Claim|Mark|Fire|Pending/i.test(m.name));
+    const params = (await devP.request().query(`SELECT OBJECT_NAME(object_id) AS p, name FROM sys.parameters WHERE object_id IN (SELECT object_id FROM sys.procedures)`)).recordset;
+    const pm = new Map(); for (const r of params) (pm.get(lc(r.p)) ?? pm.set(lc(r.p), []).get(lc(r.p))).push(r.name);
+    const call = (m) => `SET NOCOUNT ON; EXEC dbo.${q(m.name)} ${(pm.get(lc(m.name)) ?? []).map((n) => `${n} = ${/jsoninput/i.test(n) ? "N'{}'" : 'NULL'}`).join(', ')};`;
+    const smoke = { runDev: 0, bothOk: 0, bothErr: 0, prodOnlyErr: [], devOnlyErr: [], skipped: 0 };
+    for (const m of cands) {
+      let de = null, pe = null;
+      try { await devP.request().batch(call(m)); } catch (e) { de = e.message; }
+      try { await run(call(m)); } catch (e) { pe = e.message; }
+      smoke.runDev++;
+      if (pe && /transaction cannot be committed|cannot support operations that write to the log/i.test(pe)) { smoke.stoppedAt = m.name; break; }
+      if (!de && !pe) smoke.bothOk++;
+      else if (de && pe) { smoke.bothErr++; if (/invalid (column|object) name|could not find|must declare/i.test(pe) && pe !== de) smoke.prodOnlyErr.push(`${m.name}: ${pe}`); }
+      else if (pe) smoke.prodOnlyErr.push(`${m.name}: ${pe}`);
+      else smoke.devOnlyErr.push(`${m.name}: ${de}`);
+    }
+    smoke.candidates = cands.length;
+    report.smoke = smoke;
+    console.log('\nSMOKE TEST (Get* procs, new/changed; Dev vs prod-in-transaction):', JSON.stringify(smoke, null, 1));
+  }
+  console.log('\nVERIFICATION (inside the transaction):');
+  const brief = Object.fromEntries(Object.entries(v).map(([k, x]) => [k, Array.isArray(x) && x.length > 6 ? [`(${x.length} items)`, ...x.slice(0, 4)] : x]));
+  console.log(JSON.stringify(brief, null, 1));
+} catch (e) {
+  console.log('\nFAILED:', e.message);
+}
+if (MODE === 'commit' && ok) {
+  await tx.commit();
+  console.log('\n*** COMMITTED ***  total', ((Date.now() - t0) / 1000).toFixed(1), 's');
+} else {
+  await tx.rollback();
+  console.log(`\n--- ROLLED BACK (${MODE === 'commit' ? 'verification not clean / error' : 'dry run'}) --- clean=${ok}`);
+}
+await devP.close(); await prodP.close();
+
+function Q_ROWS() {
+  return `SELECT t.name, SUM(p.rows) AS n FROM sys.tables t JOIN sys.partitions p ON p.object_id=t.object_id AND p.index_id IN (0,1) WHERE t.is_ms_shipped=0 GROUP BY t.name`;
+}

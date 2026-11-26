@@ -1,6 +1,7 @@
 import mssql from "mssql";
 import { initializeDatabase } from "../../Dbconnections/Dbconnections.js";
 import { randomUUID } from "node:crypto";
+import { poWorkflowMissingMessage } from "../poWorkflowMessage.js";
 
 let mssqlPool = await initializeDatabase();
 
@@ -45,15 +46,52 @@ class PurchaseTeamRepository {
   }
 
   // ── GET APPROVED VENDORS (from KYC) ─────────────────────────────────────
-  async getApprovedVendors(filters = {}) {
-    return this.executeStoredProcedure("sp_nt_GetApprovedVendors", filters);
+  // sp_nt_GetApprovedVendors takes @HierarchyJson directly (sql/164) - the caller's company access; '[]' when they have none, never NULL.
+  async getApprovedVendors(filters = {}, hierarchyJson) {
+    try {
+      const request = mssqlPool.request();
+      request.input("HierarchyJson", mssql.NVarChar(mssql.MAX), JSON.stringify(hierarchyJson ?? []));
+      const result = await request.execute("sp_nt_GetApprovedVendors");
+      return result.recordset;
+    } catch (error) {
+      console.log(error);
+      throw new Error(`Database error: ${error.message}`);
+    }
   }
 
   // ── SUPPLIER QUOTATION ──────────────────────────────────────────────────
+  // sp_nt_CreateSupplierQuotation never raises: its CATCH block returns a `success = 0` row (message, error_number)
+  // and the quotation is NOT saved. That row used to be passed straight through, so the controller answered
+  // success:true and the screen said "Supplier quotation created" for a quotation that did not exist (seen when no
+  // PO approval workflow was configured for the branch/department, error 52112). Turn that row into a real error.
   async createSupplierQuotation(quotationData) {
-
     console.log("Creating supplier quotation with data:", quotationData);
-    return this.executeStoredProcedure("sp_nt_CreateSupplierQuotation", quotationData);
+    const rows = await this.executeStoredProcedure("sp_nt_CreateSupplierQuotation", quotationData);
+    const row = rows?.[0];
+    if (row && (row.success === 1 || row.success === true)) return rows;
+
+    const number = Number(row?.error_number);
+    if (number === 52112) throw Object.assign(new Error(poWorkflowMissingMessage()), { status: 400, code: "NO_PO_WORKFLOW" });
+    const message = row?.message || "The quotation was not saved.";
+    // 50000+ = a message the procedure raised on purpose (validation) -> show it as is; anything else is a database fault.
+    if (number >= 50000) throw Object.assign(new Error(message), { status: 400 });
+    throw new Error(`Database error: ${message}`);
+  }
+
+  // Is a Purchase Order approval workflow configured for the scope a quotation would be raised in? (sql/159)
+  async checkPoWorkflow({ com_sno, div_sno, brn_sno, dept_sno }) {
+    try {
+      const request = mssqlPool.request();
+      request.input("com_sno", mssql.Int, com_sno);
+      request.input("div_sno", mssql.Int, div_sno);
+      request.input("brn_sno", mssql.Int, brn_sno);
+      request.input("dept_sno", mssql.Int, dept_sno);
+      const result = await request.execute("sp_nt_CheckPoWorkflow");
+      return result.recordset[0] ?? { configured: false, workflow_types_id: null, scope_label: null };
+    } catch (error) {
+      console.log(error);
+      throw new Error(`Database error: ${error.message}`);
+    }
   }
 
   async updateSupplierQuotation(quotationData) {
@@ -94,13 +132,7 @@ class PurchaseTeamRepository {
   async assertCanSelectQuotation(sqBasicSno, ecno) {
     const request = mssqlPool.request();
     request.input("sq_basic_sno", mssql.Int, sqBasicSno);
-    const result = await request.query(
-      `SELECT sq.status, sq.approver_ecno,
-              (SELECT TOP 1 ws.stage_order_json FROM workflow_stage ws
-                WHERE ws.workflow_types_id = sq.workflow_types_id AND ws.is_active = 'Y') AS stage_order_json
-       FROM supplier_quotation_info sq
-       WHERE sq.sq_basic_sno = @sq_basic_sno AND sq.is_active = 1`
-    );
+    const result = await request.execute("sp_nt_GetQuotationSelectionState");
     const row = result.recordset[0];
     if (!row) throw new Error("Quotation not found");
     if (row.status !== "P" || !row.approver_ecno) return;
@@ -143,9 +175,7 @@ class PurchaseTeamRepository {
       if (poSno) {
         const request = mssqlPool.request();
         request.input("po_basic_sno", mssql.Int, poSno);
-        const result = await request.query(
-          `SELECT terms_conditions FROM po_request_info WHERE po_basic_sno = @po_basic_sno`
-        );
+        const result = await request.execute("sp_nt_GetPoTermsConditions");
         rows[0].terms_conditions = result.recordset?.[0]?.terms_conditions ?? null;
       }
     } catch (err) {
@@ -159,12 +189,9 @@ class PurchaseTeamRepository {
   async getVendorContact(vendor_sno) {
     try {
       const request = mssqlPool.request();
-      request.input("vendor_sno", mssql.Int, vendor_sno);
-      const result = await request.query(
-        `SELECT company_name, email
-         FROM kyc_basic_info
-         WHERE kyc_basic_info_sno = @vendor_sno`
-      );
+      // vendor_sno on a PO is the kyc_basic_info_sno (same procedure the KYC repository uses for the supplier contact)
+      request.input("kyc_basic_info_sno", mssql.Int, vendor_sno);
+      const result = await request.execute("sp_nt_GetKycSupplierContact");
       return result.recordset[0];
     } catch (error) {
       throw new Error(`Database error: ${error.message}`);
@@ -177,9 +204,7 @@ class PurchaseTeamRepository {
       const request = mssqlPool.request();
       request.input("po_basic_sno", mssql.Int, po_basic_sno);
       request.input("url", mssql.NVarChar(500), url);
-      await request.query(
-        `UPDATE po_request_info SET po_pdf_url = @url WHERE po_basic_sno = @po_basic_sno`
-      );
+      await request.execute("sp_nt_SavePoPdfUrl");
     } catch (error) {
       throw new Error(`Database error: ${error.message}`);
     }
@@ -190,12 +215,7 @@ class PurchaseTeamRepository {
     try {
       const request = mssqlPool.request();
       request.input("vendor_sno", mssql.Int, vendor_sno);
-      const result = await request.query(
-        `SELECT TOP 1 b.ac_holder_name, b.ac_number, b.ifsc, b.bank_name, b.bank_branch_name
-         FROM kyc_bank_info b
-         WHERE b.kyc_basic_info_sno = @vendor_sno AND ISNULL(b.is_active, 'Y') <> 'N'
-         ORDER BY CASE WHEN b.is_primary = 'Y' THEN 0 ELSE 1 END, b.kyc_address_sno`
-      );
+      const result = await request.execute("sp_nt_GetVendorPrimaryBank");
       return result.recordset?.[0] ?? null;
     } catch (error) {
       throw new Error(`Database error: ${error.message}`);

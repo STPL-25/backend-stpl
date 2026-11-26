@@ -6,6 +6,7 @@ import { decryptFormPayload } from "../../Middleware/payloadCrypto.js";
 import { validateKycCreate } from "../validation/kycValidation.js";
 import CommonMasterServices from "../../Masters/Services/CommonMasterServices.js";
 import { createInAppNotification, notifySupplier } from "../../Utils/Notify/notifyClient.js";
+import SupplierOnboardingService from "../../SupplierOnboarding/SupplierOnboarding.service.js";
 
 // Only these masters are exposed to anonymous /api/public_kyc callers —
 // the underlying getRequiredMasterForOptions is otherwise unrestricted
@@ -16,7 +17,7 @@ const PUBLIC_KYC_MASTER_FIELDS = ["SupplierCatagoryMaster", "BusinessDetailsMats
 class KYCControllers {
   static async getAllKYCRecords(req, res) {
     try {
-      const data = await KYCServices.getAllKycRecord();
+      const data = await KYCServices.getAllKycRecord(req.hierarchyJson);
       res.json({ success: true, data, count: data.length });
     } catch (error) {
       res.status(500).json({ success: false, error: error.message });
@@ -25,7 +26,7 @@ class KYCControllers {
 
   static async getSupplierStatusList(req, res) {
     try {
-      const data = await KYCServices.getSupplierStatusList();
+      const data = await KYCServices.getSupplierStatusList(req.hierarchyJson);
       res.json({ success: true, data, count: data.length });
     } catch (error) {
       res.status(500).json({ success: false, error: error.message });
@@ -43,11 +44,12 @@ class KYCControllers {
         return res.status(400).json({ success: false, error: "id must be a number" });
       }
 
+      if (source === "KYC") await KYCServices.assertKycVisible(recordId, req.hierarchyJson);
       const data = await KYCServices.getSupplierStatusTimeline(source, recordId);
       if (!data.header) return res.status(404).json({ success: false, error: "Supplier not found" });
       res.json({ success: true, data });
     } catch (error) {
-      res.status(500).json({ success: false, error: error.message });
+      res.status(error.statusCode ?? 500).json({ success: false, error: error.message });
     }
   }
 
@@ -62,11 +64,12 @@ class KYCControllers {
         return res.status(400).json({ success: false, error: "id must be a number" });
       }
 
+      if (source === "KYC") await KYCServices.assertKycVisible(recordId, req.hierarchyJson);
       const data = await KYCServices.getSupplierFullDetails(source, recordId);
       if (!data.basic) return res.status(404).json({ success: false, error: "Supplier not found" });
       res.json({ success: true, data });
     } catch (error) {
-      res.status(500).json({ success: false, error: error.message });
+      res.status(error.statusCode ?? 500).json({ success: false, error: error.message });
     }
   }
 
@@ -241,6 +244,27 @@ class KYCControllers {
 
       const kycData = { ...req.body };
 
+      // Which companies a KYC is registered for is decided by the onboarding link, never by the form (sql/164): drop anything the
+      // browser sent for it, then - on the public route only - set it from the link we verified ourselves.
+      const onboardingToken = kycData.onboarding_token;
+      delete kycData.onboarding_token;
+      delete kycData.onboarding_link_sno;
+      if (req.publicKyc) {
+        // orgMappings is the STAFF screen's way of choosing companies (the service writes kyc_cmp_info from it): an anonymous supplier
+        // must not be able to name its own companies, or claim a company the link was not made for.
+        delete kycData.orgMappings;
+        let link;
+        try {
+          link = await SupplierOnboardingService.assertUsable(String(onboardingToken ?? ""));
+        } catch (error) {
+          if (error.userFacing) {
+            return res.status(error.status ?? 410).json({ success: false, error: error.message, code: "ONBOARDING_LINK" });
+          }
+          throw error;
+        }
+        kycData.onboarding_link_sno = link.linkSno;
+      }
+
       // Required-field enforcement runs before any file leaves for FTP —
       // checked BEFORE the is_gst_avail / is_msme_avail coercion below, so
       // an unanswered field is caught as missing rather than silently
@@ -364,13 +388,14 @@ class KYCControllers {
     try {
       const kycId = Number(req.params.kycId);
       if (!kycId) return res.status(400).json({ success: false, error: "kycId is required" });
+      await KYCServices.assertKycVisible(kycId, req.hierarchyJson);
       const rows = await VerificationService.getByKyc(kycId);
       res.json({
         success: true,
         data: rows.map(({ response_json, ...r }) => ({ ...r, response: JSON.parse(response_json) })),
       });
     } catch (error) {
-      res.status(500).json({ success: false, error: error.message });
+      res.status(error.statusCode ?? 500).json({ success: false, error: error.message });
     }
   }
 
@@ -380,10 +405,11 @@ class KYCControllers {
       if (!kycId) {
         return res.status(400).json({ success: false, error: "kycId is required" });
       }
+      await KYCServices.assertKycVisible(kycId, req.hierarchyJson);
       const data = await KYCServices.getKYCOrgMappings(kycId);
       res.json({ success: true, data });
     } catch (error) {
-      res.status(500).json({ success: false, error: error.message });
+      res.status(error.statusCode ?? 500).json({ success: false, error: error.message });
     }
   }
 }

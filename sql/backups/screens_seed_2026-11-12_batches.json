@@ -1,0 +1,161 @@
+[
+ {
+  "t": "screen_group",
+  "sql": "SET IDENTITY_INSERT dbo.[screen_group] ON;\nINSERT INTO dbo.[screen_group] ([group_id], [group_name], [is_active])\nSELECT d.[group_id], d.[group_name], d.[is_active]\nFROM [Non_trade_Dev].dbo.[screen_group] d\nWHERE d.group_id IN (11,12,15,19) AND NOT EXISTS (SELECT 1 FROM dbo.[screen_group] p WHERE p.[group_id] = d.[group_id])\nORDER BY d.[group_id];\nSET IDENTITY_INSERT dbo.[screen_group] OFF;",
+  "keys": [
+   {
+    "group_id": 11
+   },
+   {
+    "group_id": 12
+   },
+   {
+    "group_id": 15
+   },
+   {
+    "group_id": 19
+   }
+  ]
+ },
+ {
+  "t": "screens",
+  "sql": "SET IDENTITY_INSERT dbo.[screens] ON;\nINSERT INTO dbo.[screens] ([screen_id], [screen_name], [screen_code], [parent_screen_id], [display_order], [created_date], [is_active], [group_id], [comp], [comp_img], [staff_only])\nSELECT d.[screen_id], d.[screen_name], d.[screen_code], d.[parent_screen_id], d.[display_order], GETDATE(), d.[is_active], d.[group_id], d.[comp], d.[comp_img], d.[staff_only]\nFROM [Non_trade_Dev].dbo.[screens] d\nWHERE d.is_active = 'Y' AND NOT EXISTS (SELECT 1 FROM dbo.[screens] p WHERE p.[screen_id] = d.[screen_id])\nORDER BY d.[screen_id];\nSET IDENTITY_INSERT dbo.[screens] OFF;",
+  "keys": [
+   {
+    "screen_id": 85
+   },
+   {
+    "screen_id": 86
+   },
+   {
+    "screen_id": 87
+   },
+   {
+    "screen_id": 88
+   },
+   {
+    "screen_id": 89
+   },
+   {
+    "screen_id": 90
+   },
+   {
+    "screen_id": 147
+   },
+   {
+    "screen_id": 148
+   },
+   {
+    "screen_id": 161
+   },
+   {
+    "screen_id": 183
+   },
+   {
+    "screen_id": 188
+   },
+   {
+    "screen_id": 253
+   },
+   {
+    "screen_id": 254
+   },
+   {
+    "screen_id": 255
+   },
+   {
+    "screen_id": 256
+   },
+   {
+    "screen_id": 257
+   },
+   {
+    "screen_id": 258
+   },
+   {
+    "screen_id": 259
+   },
+   {
+    "screen_id": 260
+   },
+   {
+    "screen_id": 261
+   },
+   {
+    "screen_id": 262
+   },
+   {
+    "screen_id": 263
+   },
+   {
+    "screen_id": 264
+   },
+   {
+    "screen_id": 265
+   },
+   {
+    "screen_id": 266
+   },
+   {
+    "screen_id": 267
+   },
+   {
+    "screen_id": 268
+   },
+   {
+    "screen_id": 269
+   },
+   {
+    "screen_id": 270
+   },
+   {
+    "screen_id": 271
+   },
+   {
+    "screen_id": 272
+   },
+   {
+    "screen_id": 273
+   },
+   {
+    "screen_id": 274
+   },
+   {
+    "screen_id": 275
+   },
+   {
+    "screen_id": 276
+   },
+   {
+    "screen_id": 277
+   },
+   {
+    "screen_id": 278
+   },
+   {
+    "screen_id": 279
+   },
+   {
+    "screen_id": 280
+   },
+   {
+    "screen_id": 281
+   },
+   {
+    "screen_id": 282
+   },
+   {
+    "screen_id": 283
+   },
+   {
+    "screen_id": 284
+   },
+   {
+    "screen_id": 288
+   },
+   {
+    "screen_id": 354
+   }
+  ]
+ }
+]

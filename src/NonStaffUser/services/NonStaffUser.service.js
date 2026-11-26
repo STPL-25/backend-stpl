@@ -14,8 +14,9 @@ function generateTempPassword() {
 class NonStaffUserService {
   static repo = new NonStaffUserRepository();
 
-  // login_id is not accepted here — the stored procedure generates it (NSU#####) so it can
-  // never be typed to collide with a real staff ecno. See sql/68_nonstaff_login_id_autogen.sql.
+  // login_id is not accepted here — the stored procedure generates it from the designation's
+  // own prefix (ED001, IA003 ...) so it can never be typed to collide with a real staff ecno.
+  // See sql/165_nonstaff_login_id_designation_prefix.sql (replaced the NSU##### scheme of sql/68).
   static async createUser({ full_name, designation_sno, email, phone, created_by }) {
     console.log("Creating non-staff user:", { full_name, designation_sno, email, phone, created_by });
     if (!full_name || !designation_sno || !email) {

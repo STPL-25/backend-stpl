@@ -25,9 +25,12 @@ class KYCRepo {
     };
   }
 
-  async getAllKYCRecords() {
+  // hierarchyJson = the caller's company access (sql/164). Always sent by user-facing callers: '[]' (never NULL) when they have none,
+  // so a KYC registered for one company is not listed to everyone. NULL would mean "no filter" and is for internal callers only.
+  async getAllKYCRecords(hierarchyJson) {
     try {
       const request = mssqlPool.request();
+      request.input("HierarchyJson", mssql.NVarChar(mssql.MAX), JSON.stringify(hierarchyJson ?? []));
       const result = await request.execute(this.storedProcedures.getAllKYC);
       return result.recordset;
     } catch (error) {
@@ -36,11 +39,25 @@ class KYCRepo {
   }
 
   // Every supplier with its approval status — sql/97_supplier_status_tracking.sql
-  async getSupplierStatusList() {
+  async getSupplierStatusList(hierarchyJson) {
     try {
       const request = mssqlPool.request();
+      request.input("HierarchyJson", mssql.NVarChar(mssql.MAX), JSON.stringify(hierarchyJson ?? []));
       const result = await request.execute("sp_nt_GetSupplierStatusList");
       return result.recordset;
+    } catch (error) {
+      throw new Error(`Database error: ${error.message}`);
+    }
+  }
+
+  // Can this caller see this KYC at all? A KYC registered for one company is hidden from users of other companies (sql/164).
+  async isKycVisible(kycBasicInfoSno, hierarchyJson) {
+    try {
+      const request = mssqlPool.request();
+      request.input("kyc_basic_info_sno", mssql.Int, kycBasicInfoSno);
+      request.input("HierarchyJson", mssql.NVarChar(mssql.MAX), JSON.stringify(hierarchyJson ?? []));
+      const result = await request.execute("sp_nt_KycVisibleCheck");
+      return Boolean(result.recordset?.[0]?.visible);
     } catch (error) {
       throw new Error(`Database error: ${error.message}`);
     }
@@ -273,11 +290,7 @@ class KYCRepo {
     try {
       const request = mssqlPool.request();
       request.input('kyc_basic_info_sno', mssql.Int, kyc_basic_info_sno);
-      const result = await request.query(
-        `SELECT company_name, email, supp_code
-         FROM kyc_basic_info
-         WHERE kyc_basic_info_sno = @kyc_basic_info_sno`
-      );
+      const result = await request.execute("sp_nt_GetKycSupplierContact");
       return result.recordset[0];
     } catch (error) {
       throw new Error(`Database error: ${error.message}`);
@@ -329,17 +342,7 @@ class KYCRepo {
         request.input('div_sno', mssql.Int, m.div_sno);
         request.input('brn_sno', mssql.Int, m.brn_sno);
         request.input('dept_sno', mssql.Int, m.dept_sno);
-        const result = await request.query(`
-          SELECT d.dept_sno
-          FROM dept_master d
-          JOIN branch_master b   ON b.brn_sno = d.brn_sno
-          JOIN division_master v ON v.div_sno = b.div_sno
-          WHERE d.dept_sno = @dept_sno
-            AND d.brn_sno  = @brn_sno
-            AND b.div_sno  = @div_sno
-            AND v.com_sno  = @com_sno
-            AND d.is_active = 'Y' AND b.is_active = 'Y' AND v.is_active = 'Y'
-        `);
+        const result = await request.execute("sp_nt_ValidateKycOrgMapping");
         if (result.recordset.length === 0) invalid.push(m);
       } catch (error) {
         invalid.push(m);
@@ -362,13 +365,7 @@ class KYCRepo {
       request.input('dept_sno', mssql.Int, m.dept_sno);
       request.input('is_primary', mssql.Char(1), m.is_primary ? 'Y' : 'N');
       request.input('created_by', mssql.NVarChar(50), createdBy || '');
-      const result = await request.query(`
-        INSERT INTO kyc_cmp_info
-          (kyc_basic_info_sno, com_sno, div_sno, brn_sno, dept_sno, is_primary, created_by, created_date, is_active)
-        OUTPUT INSERTED.kyc_cmp_sno
-        VALUES
-          (@kyc_basic_info_sno, @com_sno, @div_sno, @brn_sno, @dept_sno, @is_primary, @created_by, GETDATE(), 'Y')
-      `);
+      const result = await request.execute("sp_nt_InsertKycOrgMapping");
       inserted.push(result.recordset[0]);
     }
     return inserted;
@@ -377,18 +374,7 @@ class KYCRepo {
   async getKYCOrgMappings(kycBasicInfoSno) {
     const request = mssqlPool.request();
     request.input('kyc_basic_info_sno', mssql.Int, kycBasicInfoSno);
-    const result = await request.query(`
-      SELECT
-        k.kyc_cmp_sno, k.com_sno, k.div_sno, k.brn_sno, k.dept_sno, k.is_primary,
-        c.com_name, v.div_name, b.brn_name, d.dept_name
-      FROM kyc_cmp_info k
-      JOIN company_master  c ON c.com_sno = k.com_sno
-      JOIN division_master v ON v.div_sno = k.div_sno
-      JOIN branch_master   b ON b.brn_sno = k.brn_sno
-      JOIN dept_master     d ON d.dept_sno = k.dept_sno
-      WHERE k.kyc_basic_info_sno = @kyc_basic_info_sno AND k.is_active = 'Y'
-      ORDER BY k.is_primary DESC, k.kyc_cmp_sno
-    `);
+    const result = await request.execute("sp_nt_GetKycOrgMappings");
     return result.recordset;
   }
 }

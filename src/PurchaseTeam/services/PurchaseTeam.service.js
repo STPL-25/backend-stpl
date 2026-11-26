@@ -2,6 +2,7 @@ import PurchaseTeamRepository from "../repository/PurchaseTeam.repository.js";
 import { sendPOGeneratedEmail, notifySupplier } from "../../Utils/Notify/notifyClient.js";
 import { ftpUploader } from "../../Utils/ImagesUpload/ImgUpload.js";
 import { nanoid } from "nanoid";
+import { poWorkflowMissingMessage } from "../poWorkflowMessage.js";
 
 const SUPPLIER_PORTAL_URL =
   process.env.SUPPLIER_PORTAL_URL || "http://localhost:5173/supplier";
@@ -27,8 +28,8 @@ class PurchaseTeamService {
     return this.repo.getVendorDrivenApprovedPRs(filters);
   }
 
-  static async getApprovedVendors(filters) {
-    return this.repo.getApprovedVendors(filters);
+  static async getApprovedVendors(filters, hierarchyJson) {
+    return this.repo.getApprovedVendors(filters, hierarchyJson);
   }
 
   static async createSupplierQuotation(quotationData) {
@@ -37,6 +38,18 @@ class PurchaseTeamService {
 
   static async updateSupplierQuotation(quotationData) {
     return this.repo.updateSupplierQuotation(quotationData);
+  }
+
+  /** { configured, workflow_types_id, scope_label, message? } - message is set when nothing is configured. */
+  static async checkPoWorkflow(scope) {
+    const row = await this.repo.checkPoWorkflow(scope);
+    const configured = row.configured === true || row.configured === 1;
+    return {
+      configured,
+      workflow_types_id: row.workflow_types_id ?? null,
+      scope_label: row.scope_label ?? null,
+      ...(configured ? {} : { message: poWorkflowMissingMessage(row.scope_label) }),
+    };
   }
 
   static async getSupplierQuotations(prBasicSno,pr_no) {

@@ -18,6 +18,7 @@ jest.unstable_mockModule("../src/Middleware/payloadCrypto.js", () => ({ decryptF
 jest.unstable_mockModule("../src/Utils/ImagesUpload/ImgUpload.js", () => ({ ftpUploader: {}, upload: {} }));
 jest.unstable_mockModule("../src/KycVerification/KycVerification.service.js", () => ({ default: {} }));
 jest.unstable_mockModule("../src/Masters/Services/CommonMasterServices.js", () => ({ default: {} }));
+jest.unstable_mockModule("../src/SupplierOnboarding/SupplierOnboarding.service.js", () => ({ default: {} }));
 
 const { default: KYCControllers } = await import("../src/Kyc/controllers/Kyc.controller.js");
 

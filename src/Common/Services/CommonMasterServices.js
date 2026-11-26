@@ -1,3 +1,4 @@
+import mssql from "mssql";
 import { initializeDatabase } from "../../Dbconnections/Dbconnections.js";
 let mssqlPool = await initializeDatabase();
 
@@ -10,24 +11,13 @@ class CommonMasterServices {
         return field;
     }
    static async getBasicDetailsEmployee(masterField = {}) {
-    // Select only the fields you need: ename and ecno
-    let query = 'SELECT ename, ecno FROM vw_verified_employees WHERE 1=1';
-    let params = [];
-    
-    if (masterField.ecno && masterField.ecno.length > 0) {
-        query += ` AND ecno = @ecno`;
-        params.push({ name: 'ecno', value: this.extractValue(masterField.ecno) });
-    }
-    
+    // sp_nt_GetBasicDetailsEmployee: ename and ecno, optionally of one ecno
     const request = mssqlPool.request();
-    
-    // Add parameters to request
-    params.forEach(param => {
-        request.input(param.name, param.value);
-    });
+    const hasEcno = masterField.ecno && masterField.ecno.length > 0;
+    request.input('ecno', mssql.NVarChar(106), hasEcno ? this.extractValue(masterField.ecno) : null);
 
-    const result = await request.query(query);
-    
+    const result = await request.execute('sp_nt_GetBasicDetailsEmployee');
+
     // Return the result directly since we're selecting specific fields
     return result.recordset.map(row => ({
         ename: row.ename,
@@ -37,105 +27,21 @@ class CommonMasterServices {
     // Get all basic details with optional filters
     static async getBasicDetailsByFields(masterField = {}) {
         try {
-            let query = 'SELECT * FROM vw_company_basic_details WHERE 1=1';
-            let params = [];
-            let paramIndex = 1;
-
-            // Dynamic where clause building with value extraction
-            if (masterField.com_sno) {
-                query += ` AND com_sno = @param${paramIndex}`;
-                params.push({ 
-                    name: `param${paramIndex}`, 
-                    value: CommonMasterServices.extractValue(masterField.com_sno) 
-                });
-                paramIndex++;
-            }
-            if (masterField.div_sno) {
-                query += ` AND div_sno = @param${paramIndex}`;
-                params.push({ 
-                    name: `param${paramIndex}`, 
-                    value: CommonMasterServices.extractValue(masterField.div_sno) 
-                });
-                paramIndex++;
-            }
-            if (masterField.brn_sno) {
-                query += ` AND brn_sno = @param${paramIndex}`;
-                params.push({ 
-                    name: `param${paramIndex}`, 
-                    value: CommonMasterServices.extractValue(masterField.brn_sno) 
-                });
-                paramIndex++;
-            }
-            if (masterField.dept_sno) {
-                query += ` AND dept_sno = @param${paramIndex}`;
-                params.push({ 
-                    name: `param${paramIndex}`, 
-                    value: CommonMasterServices.extractValue(masterField.dept_sno) 
-                });
-                paramIndex++;
-            }
-
-            // Text-based searches
-            if (masterField.com_name) {
-                query += ` AND com_name LIKE @param${paramIndex}`;
-                params.push({ 
-                    name: `param${paramIndex}`, 
-                    value: `%${CommonMasterServices.extractValue(masterField.com_name)}%` 
-                });
-                paramIndex++;
-            }
-            if (masterField.div_name) {
-                query += ` AND div_name LIKE @param${paramIndex}`;
-                params.push({ 
-                    name: `param${paramIndex}`, 
-                    value: `%${CommonMasterServices.extractValue(masterField.div_name)}%` 
-                });
-                paramIndex++;
-            }
-            if (masterField.brn_name) {
-                query += ` AND brn_name LIKE @param${paramIndex}`;
-                params.push({ 
-                    name: `param${paramIndex}`, 
-                    value: `%${CommonMasterServices.extractValue(masterField.brn_name)}%` 
-                });
-                paramIndex++;
-            }
-            if (masterField.dept_name) {
-                query += ` AND dept_name LIKE @param${paramIndex}`;
-                params.push({ 
-                    name: `param${paramIndex}`, 
-                    value: `%${CommonMasterServices.extractValue(masterField.dept_name)}%` 
-                });
-                paramIndex++;
-            }
-            if (masterField.div_type) {
-                query += ` AND div_type LIKE @param${paramIndex}`;
-                params.push({ 
-                    name: `param${paramIndex}`, 
-                    value: `%${CommonMasterServices.extractValue(masterField.div_type)}%` 
-                });
-                paramIndex++;
-            }
-
-            // Add ordering
-            query += ' ORDER BY com_name, div_name, brn_name, dept_name';
-
-            // Add limit if specified (SQL Server uses TOP)
-            if (masterField.limit) {
-                const limitValue = parseInt(CommonMasterServices.extractValue(masterField.limit));
-                query = query.replace('SELECT *', `SELECT TOP ${limitValue} *`);
-            }
-
-
-            // Execute query using SQL Server syntax
+            // sp_nt_GetCompanyBasicDetails: every filter optional; the names are matched as "contains" inside the procedure
+            const pick = (field) => (field ? CommonMasterServices.extractValue(field) : null);
             const request = mssqlPool.request();
-            
-            // Add parameters to request with validation
-            params.forEach(param => {
-                request.input(param.name, param.value);
-            });
+            request.input('com_sno', mssql.Int, pick(masterField.com_sno));
+            request.input('div_sno', mssql.Int, pick(masterField.div_sno));
+            request.input('brn_sno', mssql.Int, pick(masterField.brn_sno));
+            request.input('dept_sno', mssql.Int, pick(masterField.dept_sno));
+            request.input('com_name', mssql.NVarChar(100), pick(masterField.com_name));
+            request.input('div_name', mssql.NVarChar(100), pick(masterField.div_name));
+            request.input('brn_name', mssql.NVarChar(100), pick(masterField.brn_name));
+            request.input('dept_name', mssql.NVarChar(100), pick(masterField.dept_name));
+            request.input('div_type', mssql.NVarChar(100), pick(masterField.div_type));
+            request.input('limit', mssql.Int, masterField.limit ? parseInt(CommonMasterServices.extractValue(masterField.limit)) : null);
 
-            const result = await request.query(query);
+            const result = await request.execute('sp_nt_GetCompanyBasicDetails');
             
             // Transform data to structured format
             return CommonMasterServices.transformToStructuredData(result.recordset);
@@ -213,27 +119,10 @@ class CommonMasterServices {
     // Get distinct companies
     static async getCompanies(searchTerm = null) {
         try {
-            let query = `
-                SELECT DISTINCT com_sno, com_name, com_prefix 
-                FROM vw_company_basic_details 
-                WHERE 1=1
-            `;
-            let params = [];
-
-            if (searchTerm) {
-                const searchValue = CommonMasterServices.extractValue(searchTerm);
-                query += ' AND com_name LIKE @searchTerm';
-                params.push({ name: 'searchTerm', value: `%${searchValue}%` });
-            }
-
-            query += ' ORDER BY com_name';
-
             const request = mssqlPool.request();
-            params.forEach(param => {
-                request.input(param.name, param.value);
-            });
+            request.input('searchTerm', mssql.NVarChar(100), searchTerm ? CommonMasterServices.extractValue(searchTerm) : null);
 
-            const result = await request.query(query);
+            const result = await request.execute('sp_nt_GetCompaniesList');
             
             return result.recordset.length > 0 ? result.recordset.map(row => ({
                 value: row.com_sno,
@@ -248,27 +137,11 @@ class CommonMasterServices {
     // Get divisions by company
     static async getDivisionsByCompany(companyId, searchTerm = null) {
         try {
-            let query = `
-                SELECT DISTINCT div_sno, div_name, div_prefix, div_type 
-                FROM vw_company_basic_details 
-                WHERE com_sno = @companyId AND div_sno IS NOT NULL
-            `;
-            let params = [{ name: 'companyId', value: CommonMasterServices.extractValue(companyId) }];
-
-            if (searchTerm) {
-                const searchValue = CommonMasterServices.extractValue(searchTerm);
-                query += ' AND div_name LIKE @searchTerm';
-                params.push({ name: 'searchTerm', value: `%${searchValue}%` });
-            }
-
-            query += ' ORDER BY div_name';
-
             const request = mssqlPool.request();
-            params.forEach(param => {
-                request.input(param.name, param.value);
-            });
+            request.input('com_sno', mssql.Int, CommonMasterServices.extractValue(companyId));
+            request.input('searchTerm', mssql.NVarChar(100), searchTerm ? CommonMasterServices.extractValue(searchTerm) : null);
 
-            const result = await request.query(query);
+            const result = await request.execute('sp_nt_GetDivisionsByCompany');
             
             return result.recordset.length > 0 ? result.recordset.map(row => ({
                 value: row.div_sno,
@@ -285,30 +158,12 @@ class CommonMasterServices {
     // Get branches by company and division
     static async getBranchesByCompanyDivision(companyId, divisionId, searchTerm = null) {
         try {
-            let query = `
-                SELECT DISTINCT brn_sno, brn_name, brn_prefix 
-                FROM vw_company_basic_details 
-                WHERE com_sno = @companyId AND div_sno = @divisionId AND brn_sno IS NOT NULL
-            `;
-            let params = [
-                { name: 'companyId', value: CommonMasterServices.extractValue(companyId) },
-                { name: 'divisionId', value: CommonMasterServices.extractValue(divisionId) }
-            ];
-
-            if (searchTerm) {
-                const searchValue = CommonMasterServices.extractValue(searchTerm);
-                query += ' AND brn_name LIKE @searchTerm';
-                params.push({ name: 'searchTerm', value: `%${searchValue}%` });
-            }
-
-            query += ' ORDER BY brn_name';
-
             const request = mssqlPool.request();
-            params.forEach(param => {
-                request.input(param.name, param.value);
-            });
+            request.input('com_sno', mssql.Int, CommonMasterServices.extractValue(companyId));
+            request.input('div_sno', mssql.Int, CommonMasterServices.extractValue(divisionId));
+            request.input('searchTerm', mssql.NVarChar(100), searchTerm ? CommonMasterServices.extractValue(searchTerm) : null);
 
-            const result = await request.query(query);
+            const result = await request.execute('sp_nt_GetBranchesByCompanyDivision');
             
             return result.recordset.length > 0 ? result.recordset.map(row => ({
                 value: row.brn_sno,
@@ -324,31 +179,13 @@ class CommonMasterServices {
 
     static async getDepartmentsByHierarchy(companyId, divisionId, branchId, searchTerm = null) {
         try {
-            let query = `
-                SELECT DISTINCT dept_sno, dept_name, dept_code 
-                FROM vw_company_basic_details 
-                WHERE com_sno = @companyId AND div_sno = @divisionId AND brn_sno = @branchId AND dept_sno IS NOT NULL
-            `;
-            let params = [
-                { name: 'companyId', value: CommonMasterServices.extractValue(companyId) },
-                { name: 'divisionId', value: CommonMasterServices.extractValue(divisionId) },
-                { name: 'branchId', value: CommonMasterServices.extractValue(branchId) }
-            ];
-
-            if (searchTerm) {
-                const searchValue = CommonMasterServices.extractValue(searchTerm);
-                query += ' AND dept_name LIKE @searchTerm';
-                params.push({ name: 'searchTerm', value: `%${searchValue}%` });
-            }
-
-            query += ' ORDER BY dept_name';
-
             const request = mssqlPool.request();
-            params.forEach(param => {
-                request.input(param.name, param.value);
-            });
+            request.input('com_sno', mssql.Int, CommonMasterServices.extractValue(companyId));
+            request.input('div_sno', mssql.Int, CommonMasterServices.extractValue(divisionId));
+            request.input('brn_sno', mssql.Int, CommonMasterServices.extractValue(branchId));
+            request.input('searchTerm', mssql.NVarChar(100), searchTerm ? CommonMasterServices.extractValue(searchTerm) : null);
 
-            const result = await request.query(query);
+            const result = await request.execute('sp_nt_GetDepartmentsByHierarchy');
             
             return result.recordset.length > 0 ? result.recordset.map(row => ({
                 value: row.dept_sno,

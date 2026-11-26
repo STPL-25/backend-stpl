@@ -78,24 +78,7 @@ class PRRepository {
     try {
       const request = mssqlPool.request();
       request.input("variant", mssql.VarChar(30), variant);
-      const result = await request.query(`
-        -- Without the routing function (sql/124 not applied) the procedures use these literals.
-        DECLARE @entity VARCHAR(50) =
-            CASE WHEN @variant = 'VENDOR_DRIVEN' THEN 'VendorDrivenPurchaseRequisition' ELSE 'PurchaseRequisition' END;
-        IF OBJECT_ID('dbo.fn_resolve_approval_entity') IS NOT NULL
-            EXEC sp_executesql
-                N'SELECT @e = dbo.fn_resolve_approval_entity(''PurchaseRequisition'', @v)',
-                N'@v VARCHAR(50), @e VARCHAR(50) OUTPUT',
-                @v = @variant, @e = @entity OUTPUT;
-
-        SELECT DISTINCT wt.com_sno, wt.div_sno, wt.brn_sno, wt.dept_sno
-        FROM dbo.workflow_types wt
-        INNER JOIN dbo.approval_workflow_master awm ON awm.workflow_id = wt.workflow_id
-        WHERE awm.entity_type = @entity
-          AND awm.is_active = 'Y'
-          AND wt.is_active = 'Y'
-          AND wt.dept_sno IS NOT NULL;
-      `);
+      const result = await request.execute("sp_nt_GetPrWorkflowDepartments");
       return result.recordset;
     } catch (error) {
       throw new Error(`Database error: ${error.message}`);

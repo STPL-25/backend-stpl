@@ -8,6 +8,10 @@ class CommonMasterServices {
         return this.commonMasterRepository.getAllCommonMasters(masterField, hierarchyJson);
     }
 
+    static async getAllCompaniesUnscoped() {
+        return this.commonMasterRepository.getAllCompaniesUnscoped();
+    }
+
     static async getCommonMasterById(id, masterField) {
         return this.commonMasterRepository.getCommonMasterById(id, masterField);
     }
@@ -25,6 +29,9 @@ class CommonMasterServices {
     }
     static async getAllMasterDataByHierarchy(data) {
         return this.hierarchyMasterRepository.getAllHierarchyData(data);
+    }
+    static async searchProductOptions(params) {
+        return this.commonMasterRepository.searchProductOptions(params);
     }
     static async getRequiredMasterForOptions(data, hierarchyJson) {
         return this.commonMasterRepository.getRequiredMasterForOptions(data, hierarchyJson);
