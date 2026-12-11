@@ -41,11 +41,17 @@ class ServicePoRepository {
     return this.executeJsonProcedure("sp_nt_GetServicePoCycles", filters);
   }
 
-  // Pending Service PO cycles for the logged-in approver.
-  async getServicePoCyclesForApproval(ecno) {
+  // Pending Service PO cycles for the logged-in approver. { view: 'all', hierarchy } = every cycle they are involved in
+  // (Pending / Approved / Rejected, each row with bucket + awaiting_me) - sql/181.
+  async getServicePoCyclesForApproval(ecno, { view, hierarchy } = {}) {
     try {
       const request = mssqlPool.request();
       request.input("Ecno", mssql.VarChar(50), ecno);
+      if (view === "all") {
+        request.input("View", mssql.VarChar(10), "all");
+        request.input("Hierarchy", mssql.NVarChar(mssql.MAX), JSON.stringify(hierarchy ?? []));
+        request.input("Limit", mssql.Int, 300);
+      }
       const result = await request.execute("sp_nt_GetServicePoCyclesForApproval");
       return result.recordset;
     } catch (error) {

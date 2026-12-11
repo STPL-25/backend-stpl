@@ -41,6 +41,12 @@ class ServiceAgreementRepository {
     return this.executeJsonProcedure("sp_nt_GetServiceAgreements", filters);
   }
 
+  // sql/175: Warranty / AMC / Others covers from the quotation, listed once the goods are on an approved GRN.
+  // filters = { hierarchy } — the caller's allowed org rows ([] = nothing).
+  async getAmcWarrantyCovers(filters = {}) {
+    return this.executeJsonProcedure("sp_nt_GetAmcWarrantyCovers", filters);
+  }
+
   // sql/157: the Statutory Payments block of each Statutory agreement (tab, Fixed/Unfixed, payee, reference).
   async getStatutoryDues() {
     const result = await mssqlPool.request().execute("sp_nt_GetServiceAgreementStatutoryDues");
@@ -60,11 +66,17 @@ class ServiceAgreementRepository {
     }
   }
 
-  // Pending Service Agreements for the logged-in approver.
-  async getServiceAgreementsForApproval(ecno) {
+  // Pending Service Agreements for the logged-in approver. { view: 'all', hierarchy } = every agreement they are involved in
+  // (Pending / Approved / Rejected, each row with bucket + awaiting_me) - sql/181.
+  async getServiceAgreementsForApproval(ecno, { view, hierarchy } = {}) {
     try {
       const request = mssqlPool.request();
       request.input("Ecno", mssql.VarChar(50), ecno);
+      if (view === "all") {
+        request.input("View", mssql.VarChar(10), "all");
+        request.input("Hierarchy", mssql.NVarChar(mssql.MAX), JSON.stringify(hierarchy ?? []));
+        request.input("Limit", mssql.Int, 300);
+      }
       const result = await request.execute("sp_nt_GetServiceAgreementsForApproval");
       return result.recordset;
     } catch (error) {

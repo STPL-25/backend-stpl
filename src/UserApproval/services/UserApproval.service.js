@@ -11,6 +11,10 @@ class UserApprovalService {
     return this.userMasterRepo.getAllCompanyByHierarchy();
   }
 
+  static async getAllDepartments() {
+    return this.userMasterRepo.getAllDepartments();
+  }
+
   static async getScreensWithGroups() {
     return this.userMasterRepo.getScreensWithGroups();
   }

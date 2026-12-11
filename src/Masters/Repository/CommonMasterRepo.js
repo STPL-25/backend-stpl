@@ -2,6 +2,7 @@
 import mssql from "mssql";
 import { initializeDatabase } from "../../Dbconnections/Dbconnections.js";
 import { searchProductOptions as filterProductOptions } from "../productSearch.js";
+import { normalizeHsnSearchParams, hsnRowsToResult } from "../hsnSearch.js";
 let mssqlPool = await initializeDatabase();
 
 // The active product list in option shape, kept briefly in memory so a keyword search (one request per
@@ -10,6 +11,12 @@ let mssqlPool = await initializeDatabase();
 const PRODUCT_OPTIONS_TTL_MS = 30_000;
 let productOptionsCache = { at: 0, options: null, loading: null };
 const invalidateProductOptionsCache = () => { productOptionsCache = { at: 0, options: null, loading: null }; };
+
+// The active services in product-option shape, for the PR page's Product field (which lists services too). Same
+// idea as the product cache above; dropped when a service is created / edited / deleted through the masters API.
+const SERVICE_OPTIONS_TTL_MS = 30_000;
+let serviceOptionsCache = { at: 0, options: null };
+const invalidateServiceOptionsCache = () => { serviceOptionsCache = { at: 0, options: null }; };
 
 class CommonMasterRepo {
     constructor() {
@@ -40,11 +47,13 @@ class CommonMasterRepo {
             "WarehouseLocationMaster": "sp_nt_GetWarehouseLocationRecords",
             "DesignationMaster": "sp_nt_GetDesignationRecords",
             "VendorMaster": "sp_nt_GetApprovedVendorsForServicePicker",
-            // Restricted to vendor_category='SERVICE' — only Service Vendor
-            // KYC-approved vendors, used by Service Agreement's supplier
-            // pickers (VendorMaster stays unrestricted for its other
-            // consumers: Payment, VendorBill, Vendor-Driven PR).
+            // Restricted to vendor_category SERVICE / BOTH (the supplier's KYC "Supplier Category" is
+            // Service or Product & Service) — used by Service Agreement's supplier pickers.
+            // VendorMaster stays unrestricted for the screens that pay every supplier (Payment, VendorBill).
             "ServiceKycVendorMaster": "sp_nt_GetApprovedServiceKycVendorsForPicker",
+            // Restricted to vendor_category PRODUCT / BOTH (or no category yet) — the Purchase-side
+            // pickers that name a supplier up front: Vendor-Driven PR, Special Agreement (sql/172).
+            "ProductVendorMaster": "sp_nt_GetApprovedProductVendorsForPicker",
             "PaymentModeMaster": "sp_nt_GetPaymentModeRecords",
             "TdsSectionMaster": "sp_nt_GetTdsSectionRecords",
             "ServiceTypeMaster": "sp_nt_GetServiceTypeRecords",
@@ -60,7 +69,9 @@ class CommonMasterRepo {
             // Layout of the payment file, bank by bank (sql/149): the format and its columns.
             "BankFileFormatMaster": "sp_nt_GetBankFileFormatRecords",
             "BankFileFormatColumnMaster": "sp_nt_GetBankFileFormatColumnRecords",
-            "AccountLedgerMaster": "sp_nt_GetAccountLedgerOptions"
+            "AccountLedgerMaster": "sp_nt_GetAccountLedgerOptions",
+            // Goods HSN codes + GST rate (sql/168). The Product form does not load this list: it searches it (searchHsnOptions).
+            "HsnMaster": "sp_nt_GetHsnRecords"
         };
 
         this.createProcedureMap = {
@@ -95,7 +106,8 @@ class CommonMasterRepo {
             "StockTypeMaster": "sp_nt_CreateStockTypeRecords",
             "PaymentBankMaster": "sp_nt_CreatePaymentBankRecords",
             "BankFileFormatMaster": "sp_nt_CreateBankFileFormatRecords",
-            "BankFileFormatColumnMaster": "sp_nt_CreateBankFileFormatColumnRecords"
+            "BankFileFormatColumnMaster": "sp_nt_CreateBankFileFormatColumnRecords",
+            "HsnMaster": "sp_nt_CreateHsnRecords"
         };
 
         // lowercase keys: updateCommonMaster/deleteCommonMaster look up with
@@ -133,6 +145,7 @@ class CommonMasterRepo {
             'paymentbankmaster': 'sp_nt_UpdatePaymentBankRecords',
             'bankfileformatmaster': 'sp_nt_UpdateBankFileFormatRecords',
             'bankfileformatcolumnmaster': 'sp_nt_UpdateBankFileFormatColumnRecords',
+            'hsnmaster': 'sp_nt_UpdateHsnRecords',
         };
 
         this.deleteProcedureMap = {
@@ -166,10 +179,13 @@ class CommonMasterRepo {
             'paymentbankmaster': 'sp_nt_DeletePaymentBankRecords',
             'bankfileformatmaster': 'sp_nt_DeleteBankFileFormatRecords',
             'bankfileformatcolumnmaster': 'sp_nt_DeleteBankFileFormatColumnRecords',
+            'hsnmaster': 'sp_nt_DeleteHsnRecords',
         };
         this.fieldMappings = {
         'CompanyMaster': { label: 'com_name', value: 'com_sno' },
-        'DivisionMaster': { label: 'div_name', value: 'div_sno', extra: ['com_sno'] },
+        // div_prefix: the PO creation step names the billing org "<Division> - <Branch>" and drops a branch
+        // name's leading division code ("SKTM-Coimbatore" -> "Coimbatore"), same as the PO PDF.
+        'DivisionMaster': { label: 'div_name', value: 'div_sno', extra: ['com_sno', 'div_prefix'] },
         'BranchMaster': { label: 'brn_name', value: 'brn_sno', extra: ['div_sno', 'com_sno'] },
         // extra: needed so the Product form can tell, per selected UOM, whether
         // it's a non-base unit with no fixed conversion (e.g. Box, Tin) — that's
@@ -204,6 +220,7 @@ class CommonMasterRepo {
         'DesignationMaster': { label: 'designation_name', value: 'designation_sno', extra: ['designation_code'] },
         'VendorMaster': { label: 'company_name', value: 'kyc_basic_info_sno', extra: ['supp_code', 'email', 'mobile_number'] },
         'ServiceKycVendorMaster': { label: 'company_name', value: 'kyc_basic_info_sno', extra: ['supp_code', 'email', 'mobile_number'] },
+        'ProductVendorMaster': { label: 'company_name', value: 'kyc_basic_info_sno', extra: ['supp_code', 'email', 'mobile_number'] },
         'ServiceTypeMaster': { label: 'service_type_name', value: 'service_type_sno', extra: ['service_type_code'] },
         'ServiceMaster': { label: 'service_name', value: 'service_sno', extra: ['service_type_sno', 'service_type_code', 'default_uom_sno'] },
         'RecurrenceCadenceMaster': { label: 'cadence_name', value: 'recurrence_cadence_sno', extra: ['cadence_code', 'interval_unit', 'interval_value'] },
@@ -231,6 +248,8 @@ class CommonMasterRepo {
         'PaymentBankMaster',
         // an approved supplier registered for one company is offered only to users who may see that company (sql/164)
         'VendorMaster',
+        // same scope for the Purchase-side supplier picker (sql/172)
+        'ProductVendorMaster',
     ]);
 
     async getAllCommonMasters(masterField, hierarchyJson) {
@@ -278,6 +297,7 @@ class CommonMasterRepo {
 
             const result = await this.executeStoredProcedure(storedProcedure, data);
             if (String(masterField).toLowerCase() === 'productmaster') invalidateProductOptionsCache();
+            if (String(masterField).toLowerCase() === 'servicemaster') invalidateServiceOptionsCache();
             console.log(result)
             return result;
         } catch (error) {
@@ -296,6 +316,7 @@ class CommonMasterRepo {
 
             const result = await this.executeStoredProcedure(storedProcedure, { id, ...data });
             if (String(masterField).toLowerCase() === 'productmaster') invalidateProductOptionsCache();
+            if (String(masterField).toLowerCase() === 'servicemaster') invalidateServiceOptionsCache();
             return result;
         } catch (error) {
             throw new Error(`Error updating ${masterField}: ${error.message}`);
@@ -312,6 +333,7 @@ class CommonMasterRepo {
 
             const result = await this.executeStoredProcedure(storedProcedure, { id });
             if (masterField.toLowerCase() === 'productmaster') invalidateProductOptionsCache();
+            if (masterField.toLowerCase() === 'servicemaster') invalidateServiceOptionsCache();
             return result;
         } catch (error) {
             throw new Error(`Error deleting ${masterField}: ${error.message}`);
@@ -370,13 +392,55 @@ async #getProductOptions() {
     }
 }
 
-// Keyword search for the product pickers: returns { items, total } with at most `limit` options.
-// See ../productSearch.js for the matching rules.
-async searchProductOptions({ q, limit, ids } = {}) {
+// Active services as picker options: value 'S<service_sno>' (can never clash with a numeric product id), label = the
+// service name, default unit as the unit hint. Statutory services (PF, ESI, ...) are paid through the Statutory
+// Payments screen, not requisitioned, so they are left out. A failure here must never break the product list.
+async #getServiceOptions() {
+    const c = serviceOptionsCache;
+    if (c.options && Date.now() - c.at < SERVICE_OPTIONS_TTL_MS) return c.options;
     try {
-        return filterProductOptions(await this.#getProductOptions(), { q, limit, ids });
+        const rows = await this.executeStoredProcedure(this.storedProcedureMap['ServiceMaster']);
+        const options = (Array.isArray(rows) ? rows : [])
+            .filter((r) => String(r.service_type_code ?? '').toUpperCase() !== 'STATUTORY')
+            .map((r) => ({
+                label: String(r.service_name ?? ''),
+                value: `S${r.service_sno}`,
+                prod_code: r.service_code ?? null,
+                uom_sno: r.default_uom_sno ?? null,
+                uom_name: r.default_uom_name ?? null,
+                prod_uom_con_uom_sno: null,
+                item_type: 'service',
+                service_sno: r.service_sno,
+            }));
+        if (serviceOptionsCache === c) serviceOptionsCache = { at: Date.now(), options };
+        return options;
+    } catch (error) {
+        console.warn('Could not load services for the product search:', error.message);
+        return [];
+    }
+}
+
+// Keyword search for the product pickers: returns { items, total } with at most `limit` options.
+// See ../productSearch.js for the matching rules. includeServices (the PR page only) adds the active services.
+async searchProductOptions({ q, limit, ids, includeServices } = {}) {
+    try {
+        const products = await this.#getProductOptions();
+        const services = includeServices === true ? await this.#getServiceOptions() : [];
+        return filterProductOptions(products, { q, limit, ids, services });
     } catch (error) {
         throw new Error(`Error searching products: ${error.message}`);
+    }
+}
+
+// Keyword search for the Product form's HSN picker: returns { items, total } with at most `limit` options
+// ({ label, value: hsn_code, hsn_code, hsn_description, gst_rate, rate_basis }). The matching is done in
+// sp_nt_SearchHsnOptions (sql/168) - the table has ~21.7 thousand rows, far too many to ship to the browser.
+async searchHsnOptions({ q, limit } = {}) {
+    try {
+        const rows = await this.executeStoredProcedure('sp_nt_SearchHsnOptions', normalizeHsnSearchParams({ q, limit }));
+        return hsnRowsToResult(rows);
+    } catch (error) {
+        throw new Error(`Error searching HSN codes: ${error.message}`);
     }
 }
 

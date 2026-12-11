@@ -65,8 +65,8 @@ class ServicePoService {
     return this.repo.uploadInvoice(payload);
   }
 
-  static async getServicePoCyclesForApproval(ecno) {
-    const rows = await this.repo.getServicePoCyclesForApproval(ecno);
+  static async getServicePoCyclesForApproval(ecno, scope) {
+    const rows = await this.repo.getServicePoCyclesForApproval(ecno, scope);
     // invoices[] = what was uploaded with the rate entry (and any later invoice) — the approver reviews it
     return attachInvoices(this.repo, rows.map(withParsedSupplierColumns));
   }

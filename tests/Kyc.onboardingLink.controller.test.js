@@ -19,7 +19,7 @@ const VerificationService = { checkDuplicate: jest.fn(), linkToKyc: jest.fn(), l
 
 jest.unstable_mockModule("../src/Kyc/services/Kyc.service.js", () => ({ default: KYCServices }));
 jest.unstable_mockModule("../src/SupplierOnboarding/SupplierOnboarding.service.js", () => ({ default: Onboarding }));
-jest.unstable_mockModule("../src/Utils/Notify/notifyClient.js", () => ({ createInAppNotification: jest.fn(), notifySupplier: jest.fn() }));
+jest.unstable_mockModule("../src/Utils/Notify/notifyClient.js", () => ({ createInAppNotification: jest.fn(), notifySupplier: jest.fn(), notifyDecision: jest.fn() }));
 jest.unstable_mockModule("../src/Middleware/redisCache.js", () => ({ invalidateCache: jest.fn(async () => {}), cacheMiddleware: () => (_r, _s, n) => n() }));
 jest.unstable_mockModule("../src/Middleware/payloadCrypto.js", () => ({ decryptFormPayload: () => {} }));
 jest.unstable_mockModule("../src/Utils/ImagesUpload/ImgUpload.js", () => ({ ftpUploader, upload: {} }));

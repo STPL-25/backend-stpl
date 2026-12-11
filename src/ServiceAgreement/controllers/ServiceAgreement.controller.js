@@ -3,6 +3,7 @@ import { dispatchServicePo } from "../services/ServicePoDispatch.service.js";
 import { notifyApproversNow } from "../jobs/AgreementPoJob.js";
 import { invalidateCacheByPattern } from "../../Middleware/redisCache.js";
 import { ftpUploader } from "../../Utils/ImagesUpload/ImgUpload.js";
+import { notifyDecision } from "../../Utils/Notify/notifyClient.js";
 
 const AGREEMENT_DOC_SUBDIRECTORY = "NON_TRADE_DATAS/SERVICE_AGREEMENTS";
 const SIGNED_DOC_SUBDIRECTORY = "NON_TRADE_DATAS/SERVICE_AGREEMENTS_SIGNED";
@@ -55,6 +56,22 @@ function readStatutoryDue(body) {
   return { statutory_due: due };
 }
 
+// sql/177: an optional advance on Fixed / Unfixed agreements - Returnable (a deposit the supplier gives back) or
+// Non-Returnable. The form posts both fields only when an advance is chosen. The SP re-checks everything; this only gives a
+// clean 400 for a malformed post. A Statutory due has no advance, so whatever was posted is dropped.
+const ADVANCE_TYPES = ["RETURNABLE", "NON_RETURNABLE"];
+function readAdvance(body) {
+  if (isStatutoryForm(body)) return { advance_type: undefined, advance_amount: undefined };
+  const type = String(body?.advance_type ?? "").trim().toUpperCase();
+  if (!type) return { advance_type: undefined, advance_amount: undefined };
+  if (!ADVANCE_TYPES.includes(type)) {
+    return { error: "advance_type must be RETURNABLE (Returnable Advance) or NON_RETURNABLE (Non-Returnable Advance)" };
+  }
+  const amount = Number(body?.advance_amount);
+  if (!(amount > 0)) return { error: "Enter the advance amount (greater than zero) for the chosen advance type" };
+  return { advance_type: type, advance_amount: amount };
+}
+
 class ServiceAgreementController {
   static async createServiceAgreement(req, res) {
     try {
@@ -76,6 +93,8 @@ class ServiceAgreementController {
       if (supplierError) return res.status(400).json({ success: false, error: supplierError });
       const { statutory_due, error: dueError } = statutory ? readStatutoryDue(req.body) : {};
       if (dueError) return res.status(400).json({ success: false, error: dueError });
+      const { advance_type, advance_amount, error: advanceError } = readAdvance(req.body);
+      if (advanceError) return res.status(400).json({ success: false, error: advanceError });
       if (statutory) qty = qty || 1;
       if (!qty || !rate_amount) {
         return res.status(400).json({ success: false, error: "qty and rate_amount are required (an approximate rate is fine for an Unfixed agreement)" });
@@ -106,6 +125,7 @@ class ServiceAgreementController {
         qty, rate_amount, rate_uom_sno, recurrence_cadence_sno,
         po_generation_day, notify_days_before,
         period_start_date, period_end_date, remarks, terms_conditions,
+        advance_type, advance_amount,
         agreement_doc_url,
         // created_by is always the authenticated session's ecno, never client-supplied
         created_by: ecno,
@@ -155,6 +175,8 @@ class ServiceAgreementController {
       if (supplierError) return res.status(400).json({ success: false, error: supplierError });
       const { statutory_due, error: dueError } = statutory ? readStatutoryDue(req.body) : {};
       if (dueError) return res.status(400).json({ success: false, error: dueError });
+      const { advance_type, advance_amount, error: advanceError } = readAdvance(req.body);
+      if (advanceError) return res.status(400).json({ success: false, error: advanceError });
       if (statutory) qty = qty || 1;
       if (!qty || !rate_amount) {
         return res.status(400).json({ success: false, error: "qty and rate_amount are required" });
@@ -180,6 +202,7 @@ class ServiceAgreementController {
         qty, rate_amount, rate_uom_sno, recurrence_cadence_sno,
         po_generation_day, notify_days_before,
         period_start_date, period_end_date, remarks, terms_conditions,
+        advance_type, advance_amount,
         agreement_doc_url,
         // edited_by is always the authenticated session's ecno, never client-supplied
         edited_by: ecno,
@@ -232,6 +255,16 @@ class ServiceAgreementController {
 
       notifyAgreementChange(req, { agreement_sno, action, approved_by: ecno });
       notifyApproversNow(req.io);
+      // Tell whoever raised the agreement what the approver decided. Not awaited and never throws.
+      notifyDecision({
+        entity: "SERVICE_AGREEMENT",
+        ref_id: agreement_sno,
+        action,
+        result: data?.[0],
+        actor_id: ecno,
+        reason: comments,
+        screen: "ServiceAgreementPage",
+      });
       // Final approval raises the first PO cycle straight away — tell the Service PO screens too.
       req.io?.to("service_po:approval").emit("service_po:approval:updated", { agreement_sno, action: "cycle_created" });
 
@@ -290,6 +323,17 @@ class ServiceAgreementController {
     }
   }
 
+  // AMC / Warranty / Others tab: covers from the quotations, listed after the GRN is approved.
+  // Scoped to the caller's company / division / branch access (req.hierarchyJson, [] = nothing).
+  static async getAmcWarrantyCovers(req, res) {
+    try {
+      const data = await ServiceAgreementService.getAmcWarrantyCovers({ hierarchy: req.hierarchyJson });
+      res.json({ success: true, data });
+    } catch (error) {
+      res.status(500).json({ success: false, error: error.message });
+    }
+  }
+
   // Whole life of one agreement: every version (terms + approval trail) and
   // every recurring cycle with the PO(s) raised for it.
   static async getServiceAgreementHistory(req, res) {
@@ -311,7 +355,9 @@ class ServiceAgreementController {
       const ecno = req.user_ecno;
       if (!ecno) return res.status(401).json({ success: false, error: "Unauthorized" });
 
-      const data = await ServiceAgreementService.getServiceAgreementsForApproval(ecno);
+      // ?view=all -> the Pending / Approved / Rejected lists (everything the user is involved in); default = pending for them
+      const scope = req.query?.view === "all" ? { view: "all", hierarchy: req.hierarchyJson ?? [] } : undefined;
+      const data = await ServiceAgreementService.getServiceAgreementsForApproval(ecno, scope);
       res.json({ success: true, data });
     } catch (error) {
       res.status(500).json({ success: false, error: error.message });

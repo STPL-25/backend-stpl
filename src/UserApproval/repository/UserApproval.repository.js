@@ -51,6 +51,25 @@ class UserApprovalRepository {
             throw new Error(`Error fetching users in scope: ${error.message}`);
         }
     }
+ // Every active department with its company / division / branch, ignoring the caller's own org scope
+ // (sp_nt_GetDeptRecords called with no parameter is unfiltered). Role Permissions lists the WHOLE
+ // organisation so an admin can grant any company's departments; the shared master-options endpoint
+ // stays scoped for every other screen. Returned in the same option shape as DeptMaster there.
+ async getAllDepartments() {
+        try {
+            const rows = await this.#executeStoredProcedure('sp_nt_GetDeptRecords');
+            const first = (v) => (Array.isArray(v) ? v[0] : v);
+            return rows.map((r) => ({
+                label: String(r.dept_name ?? ''),
+                value: first(r.dept_sno),
+                brn_sno: first(r.brn_sno) ?? null,
+                div_sno: first(r.div_sno) ?? null,
+                com_sno: first(r.com_sno) ?? null,
+            }));
+        } catch (error) {
+            throw new Error(`Error fetching departments: ${error.message}`);
+        }
+    }
  async getAllCompanyByHierarchy() {
         try {
             const storedProcedure = this.storedProcedureMap['getCompanyDetailsByHierarchy']; 

@@ -135,8 +135,8 @@ class KYCServices {
     return this.kycRepository.actOnKycChange(input);
   }
 
-  static getPendingApprovals(ecno) {
-    return this.kycRepository.getPendingApprovals(ecno);
+  static getPendingApprovals(ecno, scope) {
+    return this.kycRepository.getPendingApprovals(ecno, scope);
   }
 
   static async approveKyc(data) {

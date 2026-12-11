@@ -85,11 +85,17 @@ class PRRepository {
     }
   }
 
-  async getPrRecords(ecno, hierarchyJson) {
+  // view = "all" (sql/182): the Pending / Approved / Rejected lists - everything the user raised, holds, acted on or sees through
+  // their scope, newest first and capped. Without it: what is waiting on the user (as before).
+  async getPrRecords(ecno, hierarchyJson, { view } = {}) {
     try {
       const request = mssqlPool.request();
       request.input("Ecno", mssql.VarChar(50), ecno);
       request.input("HierarchyJson", mssql.NVarChar(mssql.MAX), JSON.stringify(hierarchyJson ?? []));
+      if (view === "all") {
+        request.input("View", mssql.VarChar(10), "all");
+        request.input("Limit", mssql.Int, 300);
+      }
       const result = await request.execute(this.storedProcedureMap["getPrRecords"]);
       return result.recordset;
     } catch (error) {

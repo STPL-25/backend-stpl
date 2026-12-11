@@ -19,6 +19,16 @@ class UserApprovalController {
     }
   }
 
+  // Role Approval screen: every department of every company (not narrowed to the caller's own scope).
+  static async getAllDepartments(req, res) {
+    try {
+      const data = await UserApprovalService.getAllDepartments();
+      res.json({ success: true, data });
+    } catch (error) {
+      res.status(500).json({ success: false, error: error?.message ?? "Internal server error" });
+    }
+  }
+
   // Role Approval screen: an admin only sees the companies/divisions/branches they themselves
   // have access to. An admin with no scope rows at all (e.g. the super-admin who bootstraps
   // everyone's scope) is left unrestricted — this endpoint is already gated by the screen

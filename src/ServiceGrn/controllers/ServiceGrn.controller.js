@@ -1,5 +1,5 @@
 import ServiceGrnService from "../services/ServiceGrn.service.js";
-import { createInAppNotification } from "../../Utils/Notify/notifyClient.js";
+import { createInAppNotification, notifyDecision } from "../../Utils/Notify/notifyClient.js";
 
 const notifyApprover = (ecno, row) =>
   createInAppNotification({
@@ -61,6 +61,16 @@ class ServiceGrnController {
 
       req.io?.to("service_grn:updates").emit("service_grn:updated", { grn_sno: Number(grn_sno), action: data.result });
       if (data.result === "APPROVED_NEXT") notifyApprover(data.next_approver, data);
+      // Tell whoever filed the GRN what the approver decided. Not awaited and never throws.
+      notifyDecision({
+        entity: "SERVICE_GRN",
+        ref_id: Number(grn_sno),
+        action,
+        result: data,
+        actor_id: ecno,
+        reason: comments,
+        screen: "ServiceGrnPage",
+      });
 
       res.json({ success: true, data });
     } catch (error) {

@@ -43,11 +43,15 @@ class PRTrackingController {
         return res.status(400).json({ success: false, error: "com_sno is required" });
       }
 
+      // The permission above only unlocks the tab. Which PRs it may list is the caller's own org access: the
+      // requested company/division/branch/department is a filter INSIDE that access, never a way past it.
+      // `?? []` keeps it fail-closed — NULL would mean "no filter" to the procedure.
       const data = await PRTrackingService.getOrgPRTracking({
         com_sno: Number(com_sno),
         div_sno: div_sno ? Number(div_sno) : null,
         brn_sno: brn_sno ? Number(brn_sno) : null,
         dept_sno: dept_sno ? Number(dept_sno) : null,
+        hierarchy: req.hierarchyJson ?? [],
       });
       res.json({ success: true, data });
     } catch (error) {
@@ -57,8 +61,19 @@ class PRTrackingController {
 
   static async getTimeline(req, res) {
     try {
+      const ecno = req.user_ecno;
+      if (!ecno) return res.status(401).json({ success: false, error: "Unauthorized" });
+
       const { pr_no } = req.params;
       if (!pr_no) return res.status(400).json({ success: false, error: "pr_no is required" });
+
+      // Not every logged-in user may read every PR's journey (quotations, suppliers, PO/GRN detail, comments).
+      // Checked BEFORE the timeline is built; `?? []` keeps a missing org lookup fail-closed.
+      const access = await PRTrackingService.checkPrAccess({ pr_no, ecno, hierarchy: req.hierarchyJson ?? [] });
+      if (!access.found) return res.status(404).json({ success: false, error: "PR not found" });
+      if (!access.allowed) {
+        return res.status(403).json({ success: false, error: "You don't have access to this purchase requisition" });
+      }
 
       const data = await PRTrackingService.getPRTrackingTimeline(pr_no);
       if (!data.prHeader?.length) {

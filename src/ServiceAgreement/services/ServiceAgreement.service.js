@@ -79,9 +79,14 @@ class ServiceAgreementService {
     return attachStatutoryDues(this.repo, await attachSignedDocs(this.repo, rows.map(withParsedAgreementColumns)));
   }
 
-  static async getServiceAgreementsForApproval(ecno) {
-    const rows = await this.repo.getServiceAgreementsForApproval(ecno);
+  static async getServiceAgreementsForApproval(ecno, scope) {
+    const rows = await this.repo.getServiceAgreementsForApproval(ecno, scope);
     return attachStatutoryDues(this.repo, await attachSignedDocs(this.repo, rows.map(withParsedAgreementColumns)));
+  }
+
+  // Every Warranty / AMC / Others cover the suppliers' quotations gave, for goods already on an approved GRN.
+  static async getAmcWarrantyCovers({ hierarchy }) {
+    return this.repo.getAmcWarrantyCovers({ hierarchy });
   }
 
   static async uploadSignedDoc(payload) {

@@ -34,8 +34,11 @@ import PublicKycRouter from "./src/Kyc/routes/PublicKyc.routes.js";
 import imageRouter from "./src/Utils/ImagesUpload/imageRoute.js";
 import WorkFlowApprovalrouter from "./src/WorkFlowApproval/routes/WorkFlowApproval.routes.js";
 import PRrouter from "./src/PR/routes/PR.routes.js";
+import ApprovalEditRouter from "./src/ApprovalEdit/routes/ApprovalEdit.routes.js";
 import POrouter from "./src/PO/routes/PO.routes.js";
 import PRTrackingRouter from "./src/PRTracking/routes/PRTracking.routes.js";
+import PRTrackingService from "./src/PRTracking/services/PRTracking.service.js";
+import { registerPrTrackRoom } from "./src/PRTracking/socket/prTrackRoom.js";
 import StorePOrouter from "./src/StorePO/routes/StorePO.routes.js";
 import PurchaseTeamRouter from "./src/PurchaseTeam/routes/PurchaseTeam.routes.js";
 import NonStaffUserRouter from "./src/NonStaffUser/routes/NonStaffUser.routes.js";
@@ -288,12 +291,10 @@ io.on("connection", (socket) => {
     // Gate Entry -> GRN -> Inventory. Keyed per pr_no (unlike the broader
     // scope/domain rooms above) so a single tracking page doesn't have to
     // filter a firehose of every other PR's events client-side.
-    socket.on("join-pr-track", (pr_no) => {
-        if (pr_no && typeof pr_no === "string") socket.join(`pr:track:${pr_no}`);
-    });
-
-    socket.on("leave-pr-track", (pr_no) => {
-        if (pr_no && typeof pr_no === "string") socket.leave(`pr:track:${pr_no}`);
+    // PR Tracking live-update room — joined only for PRs this user may open (sql/189); see PRTracking/socket/prTrackRoom.js
+    registerPrTrackRoom(socket, {
+        ecno, notifyKey, hierarchyReady, getHierarchyJson,
+        checkPrAccess: (args) => PRTrackingService.checkPrAccess(args),
     });
 
     // Invoice / Payment rooms: live updates on the Invoice and Payment pages,
@@ -494,6 +495,7 @@ app.use("/api/service_grn",        verifyJWT,    ServiceGrnRouter);
 app.use("/api/service_po",         verifyJWT,    ServicePoRouter);
 app.use("/api/workflow_approval",     verifyJWT,     WorkFlowApprovalrouter);
 app.use("/api/pr",                    verifyJWT,                    PRrouter);
+app.use("/api/approval_edit",          verifyJWT,                    ApprovalEditRouter);
 app.use("/api/po",                    verifyJWT,                    POrouter);
 app.use("/api/pr_tracking",           verifyJWT,          PRTrackingRouter);
 // app.use("/api/store_po",             apiLimiter, verifyJWT, payloadCrypto, StorePOrouter);

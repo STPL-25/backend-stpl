@@ -7,6 +7,7 @@ import { attachHierarchyScope } from "../../Middleware/hierarchyScope.js";
 import { StaffOnboardingRouter } from "../../SupplierOnboarding/SupplierOnboarding.routes.js";
 import VerifyController from "../../KycVerification/KycVerification.controller.js";
 import KycResubmitController from "../../KycResubmit/KycResubmit.controller.js";
+import KycApproverEditController, { parseUpload as parseApproverEditUpload } from "../../KycApproverEdit/KycApproverEdit.controller.js";
 
 const Kycrouter = express.Router();
 
@@ -24,8 +25,12 @@ Kycrouter.get('/supplier_details/:source/:id', attachHierarchyScope, KYCControll
 Kycrouter.use('/onboarding', StaffOnboardingRouter)
 // Kycrouter.get('/get_kyc_approvals', cacheMiddleware("kyc:list", 120), KYCControllers.getKycApproval)
 
-Kycrouter.get('/get_pending_approvals',  KYCControllers.getPendingApprovals)
+Kycrouter.get('/get_pending_approvals', attachHierarchyScope, KYCControllers.getPendingApprovals)
 Kycrouter.post('/approve_kyc', KYCControllers.approveKyc)
+// The approver whose workflow stage has "Can Edit Data" = Yes changes the KYC waiting on them (sql/187); the approval continues
+// at the same stage and the change is stored in approval_edit_history. Not cached.
+Kycrouter.get('/approver_edit/form/:kycId', KycApproverEditController.form)
+Kycrouter.post('/approver_edit', parseApproverEditUpload, KycApproverEditController.save)
 // Rejected KYC: send the supplier a new private correction link / see the state of the last one (sql/155). Not cached.
 Kycrouter.post('/resubmit/send', KycResubmitController.send)
 Kycrouter.get('/resubmit/status/:kycId', KycResubmitController.status)

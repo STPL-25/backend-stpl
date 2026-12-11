@@ -6,13 +6,15 @@ import { describe, it, expect, jest, beforeEach } from "@jest/globals";
 const KYCServices = {
   getKycChangeApprovals: jest.fn(),
   actKycChange: jest.fn(),
+  approveKyc: jest.fn(),
 };
 const createInAppNotification = jest.fn(async () => ({ sent: true }));
 const notifySupplier = jest.fn(async () => ({ sent: true }));
+const notifyDecision = jest.fn(async () => ({ sent: true }));
 const invalidateCache = jest.fn(async () => {});
 
 jest.unstable_mockModule("../src/Kyc/services/Kyc.service.js", () => ({ default: KYCServices }));
-jest.unstable_mockModule("../src/Utils/Notify/notifyClient.js", () => ({ createInAppNotification, notifySupplier }));
+jest.unstable_mockModule("../src/Utils/Notify/notifyClient.js", () => ({ createInAppNotification, notifySupplier, notifyDecision }));
 jest.unstable_mockModule("../src/Middleware/redisCache.js", () => ({ invalidateCache, cacheMiddleware: () => (_r, _s, n) => n() }));
 jest.unstable_mockModule("../src/Middleware/payloadCrypto.js", () => ({ decryptFormPayload: (x) => x }));
 jest.unstable_mockModule("../src/Utils/ImagesUpload/ImgUpload.js", () => ({ ftpUploader: {}, upload: {} }));
@@ -35,6 +37,7 @@ beforeEach(() => {
   jest.clearAllMocks();
   KYCServices.getKycChangeApprovals.mockReset();
   KYCServices.actKycChange.mockReset();
+  KYCServices.approveKyc.mockReset();
 });
 
 describe("getKycChangeRequests", () => {
@@ -148,5 +151,34 @@ describe("actKycChangeRequest", () => {
     await tick();
     expect(createInAppNotification).not.toHaveBeenCalled();
     expect(notifySupplier).not.toHaveBeenCalled();
+  });
+});
+
+// A supplier KYC approved / rejected on the KYC Approval screen: whoever raised it is told, with the approver and the reason.
+describe("approveKyc - tells the requester", () => {
+  it("a rejection hands notification-service the SESSION's ecno as the approver and the comment as the reason", async () => {
+    KYCServices.approveKyc.mockResolvedValue([{ result: "SUCCESS", message: "KYC rejected.", status: "R" }]);
+    const res = mockRes();
+    await KYCControllers.approveKyc(req({ kyc_basic_info_sno: 55, action: "reject", comments: "GST mismatch", ecno: "SPOOFED" }), res);
+    expect(res.status).not.toHaveBeenCalled();
+    expect(notifyDecision).toHaveBeenCalledTimes(1);
+    expect(notifyDecision).toHaveBeenCalledWith({
+      entity: "KYC", ref_id: 55, action: "reject", result: { result: "SUCCESS", message: "KYC rejected.", status: "R" },
+      actor_id: "ED001", reason: "GST mismatch", screen: "SupplierStatusPage",
+    });
+  });
+
+  it("an approval passes the next approver on so the notice can say who has it now", async () => {
+    KYCServices.approveKyc.mockResolvedValue([{ result: "SUCCESS", next_approver_ecno: "SNV11097" }]);
+    await KYCControllers.approveKyc(req({ kyc_basic_info_sno: 55, action: "approve" }), mockRes());
+    expect(notifyDecision).toHaveBeenCalledWith(expect.objectContaining({ action: "approve", result: { result: "SUCCESS", next_approver_ecno: "SNV11097" } }));
+  });
+
+  it("a rejection without a reason is refused before anything is decided or announced", async () => {
+    const res = mockRes();
+    await KYCControllers.approveKyc(req({ kyc_basic_info_sno: 55, action: "reject", comments: "  " }), res);
+    expect(res.status).toHaveBeenCalledWith(400);
+    expect(KYCServices.approveKyc).not.toHaveBeenCalled();
+    expect(notifyDecision).not.toHaveBeenCalled();
   });
 });

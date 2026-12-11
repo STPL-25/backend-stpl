@@ -43,6 +43,8 @@ commonMasterRouter.post("/hierarchy-data",  CommonMasterControllers.getAllMaster
 commonMasterRouter.post("/getRequiredMasterForOptions", attachHierarchyScope, CommonMasterControllers.getRequiredMasterForOptions);
 // Product pickers search by keyword instead of downloading every product (see Masters/productSearch.js).
 commonMasterRouter.post("/searchProductOptions", CommonMasterControllers.searchProductOptions);
+// The Product form's HSN picker searches the HSN master (~21.7 thousand codes) instead of loading it.
+commonMasterRouter.post("/searchHsnOptions", CommonMasterControllers.searchHsnOptions);
 
 
 // Parameterized routes (place after specific routes)

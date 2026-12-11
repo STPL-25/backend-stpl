@@ -60,6 +60,42 @@ function notifySupplier({ supplier_sno, type = "info", title, message, data }) {
   return createInAppNotification({ supplier_sno, type, title, message, data });
 }
 
+// The only fields of an approval procedure's result row notification-service reads to tell approved / rejected /
+// final / next approver apart - not the whole row (a quotation's can carry a full PO document).
+const DECISION_RESULT_KEYS = ["result", "next_approver", "next_approver_ecno", "transferred_to", "is_final"];
+
+/**
+ * An approver approved / rejected something: tell the person who raised it, in the bell (live over Socket.IO + browser
+ * alert) - "Your Purchase Requisition PR26270003 has been rejected by <name>. Reason: <reason>".
+ * POST /api/notifications/decision. notification-service looks up who raised it, the document number and the approver's
+ * display name (sp_nt_GetDecisionNotifyContext, sql/169) and works out approved / final / rejected from `action` + `result`,
+ * so callers pass what they already hold:
+ *   entity   PR | QUOTATION | KYC | SERVICE_AGREEMENT | SERVICE_PO | SERVICE_GRN | SPECIAL_AGREEMENT
+ *   ref_id   the entity's numeric key (pr_basic_sno, sq_basic_sno, ...);  ref_no  a PR's pr_no when ref_id is not at hand
+ *   action   the approver's choice (approve | reject | send_back | forward ...)
+ *   result   the approval procedure's result row
+ *   actor_id the approver (the session's ecno);  reason  their comment / rejection reason
+ *   screen   the component to open from the bell (data.screen)
+ * Never throws and is meant NOT to be awaited: an approval has already been committed when this runs.
+ * Resolves { sent, reason? }.
+ */
+async function notifyDecision({ entity, ref_id, ref_no, action, result, actor_id, reason, notes, screen, data }) {
+  try {
+    const slim = Object.fromEntries(DECISION_RESULT_KEYS.filter((k) => result?.[k] != null).map((k) => [k, result[k]]));
+    const resp = await fetch(`${NOTIFICATION_SERVICE_URL}/api/notifications/decision`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-internal-secret": INTERNAL_BROADCAST_SECRET },
+      body: JSON.stringify({ entity, ref_id, ref_no, action, result: slim, actor_id, reason, notes, screen, data }),
+      signal: AbortSignal.timeout(5000),
+    });
+    const body = await resp.json().catch(() => ({}));
+    if (!resp.ok) return { sent: false, reason: body.message || `notification-service HTTP ${resp.status}` };
+    return { sent: Boolean(body.sent), reason: body.reason };
+  } catch (err) {
+    return { sent: false, reason: err.message };
+  }
+}
+
 function sendSupplierInviteEmail({ to, companyName, suppCode, tempPassword, portalUrl }) {
   return callEmailApi("supplier-invite", { to, companyName, suppCode, tempPassword, portalUrl });
 }
@@ -105,4 +141,4 @@ function sendSupplierOnboardingEmail({ to, supplierName, companyNames, link, exp
   return callEmailApi("supplier-onboarding", { to, supplierName, companyNames, link, expiresAt, note });
 }
 
-export { sendSupplierInviteEmail, sendNonStaffInviteEmail, sendPOGeneratedEmail, sendRfqRequestEmail, sendKycResubmitEmail, sendSupplierOnboardingEmail, createInAppNotification, notifySupplier };
+export { sendSupplierInviteEmail, sendNonStaffInviteEmail, sendPOGeneratedEmail, sendRfqRequestEmail, sendKycResubmitEmail, sendSupplierOnboardingEmail, createInAppNotification, notifySupplier, notifyDecision };

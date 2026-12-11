@@ -22,6 +22,11 @@ class PRTrackingService {
     return repository.getOrgPRTracking(scope);
   }
 
+  // Who may open one PR's timeline: its requester, anyone whose org access covers it, or anyone in its approval journey.
+  async checkPrAccess(args) {
+    return repository.checkPrAccess(args);
+  }
+
   async getPRTrackingTimeline(pr_no) {
     const [
       prHeader,

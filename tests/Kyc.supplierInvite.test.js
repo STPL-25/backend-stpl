@@ -9,7 +9,7 @@ const repo = {
 };
 const sendSupplierInviteEmail = jest.fn();
 jest.unstable_mockModule("../src/Kyc/repository/Kyc.repository.js", () => ({ default: function KYCRepo() { return repo; } }));
-jest.unstable_mockModule("../src/Utils/Notify/notifyClient.js", () => ({ sendSupplierInviteEmail }));
+jest.unstable_mockModule("../src/Utils/Notify/notifyClient.js", () => ({ sendSupplierInviteEmail, createInAppNotification: jest.fn(), notifySupplier: jest.fn(), notifyDecision: jest.fn() }));
 
 const { default: KYCServices } = await import("../src/Kyc/services/Kyc.service.js");
 

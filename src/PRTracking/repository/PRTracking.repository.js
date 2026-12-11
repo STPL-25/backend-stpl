@@ -15,13 +15,16 @@ class PRTrackingRepository {
     }
   }
 
-  async getOrgPRTracking({ com_sno, div_sno, brn_sno, dept_sno }) {
+  // `hierarchy` = the caller's allowed {com_sno, div_sno, brn_sno, dept_sno} rows (sql/188). Always sent as a JSON
+  // array — an empty one when the user has no access, never NULL, which the procedure reads as "no filter".
+  async getOrgPRTracking({ com_sno, div_sno, brn_sno, dept_sno, hierarchy }) {
     try {
       const request = mssqlPool.request();
       request.input("com_sno", mssql.Int, com_sno);
       request.input("div_sno", mssql.Int, div_sno ?? null);
       request.input("brn_sno", mssql.Int, brn_sno ?? null);
       request.input("dept_sno", mssql.Int, dept_sno ?? null);
+      request.input("HierarchyJson", mssql.NVarChar(mssql.MAX), JSON.stringify(hierarchy ?? []));
       const result = await request.execute("sp_nt_GetOrgPRTracking");
       return result.recordset;
     } catch (error) {
@@ -59,6 +62,23 @@ class PRTrackingRepository {
       return { summary: summary[0], stages: stages ?? [], log: log ?? [] };
     } catch {
       return null;
+    }
+  }
+
+  // May `ecno` open this PR's timeline? -> { found, allowed, reason: CREATOR | SCOPE | INVOLVED | null } (sql/189).
+  // `hierarchy` is the caller's allowed org rows; unlike the list procedures NULL/[] here simply means "no org grant"
+  // (this is an access check: it can only ever say no more often, never open a PR up).
+  async checkPrAccess({ pr_no, ecno, hierarchy }) {
+    try {
+      const request = mssqlPool.request();
+      request.input("pr_no", mssql.VarChar(30), pr_no);
+      request.input("ecno", mssql.VarChar(50), ecno);
+      request.input("HierarchyJson", mssql.NVarChar(mssql.MAX), JSON.stringify(hierarchy ?? []));
+      const result = await request.execute("sp_nt_CanViewPRTracking");
+      const row = result.recordset[0] ?? {};
+      return { found: !!row.found, allowed: !!row.allowed, reason: row.reason ?? null };
+    } catch (error) {
+      throw new Error(`Database error: ${error.message}`);
     }
   }
 

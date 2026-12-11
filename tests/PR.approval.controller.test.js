@@ -177,3 +177,59 @@ describe("PRController.getApprovalContext", () => {
     expect(res.status).toHaveBeenCalledWith(400);
   });
 });
+
+// "<approver> approved / rejected your request": the controller hands the decision to notification-service, which
+// looks up the requester and the approver's name (sql/169). Spying on fetch pins the whole client path: where it
+// goes, that it carries the SESSION's ecno as the approver and the comment as the reason, and that a notice that
+// cannot be delivered never turns a committed approval into an error.
+describe("PRController.approvePr - tells the requester", () => {
+  let fetchSpy;
+  const sent = () => fetchSpy.mock.calls.map(([url, init]) => ({ url, body: JSON.parse(init.body), headers: init.headers }));
+  beforeEach(() => {
+    jest.restoreAllMocks();
+    fetchSpy = jest.spyOn(globalThis, "fetch").mockResolvedValue({ ok: true, json: async () => ({ success: true, sent: true }) });
+  });
+
+  it("a rejection posts the decision with the session ecno as the approver and the comment as the reason", async () => {
+    jest.spyOn(PRService, "approvePr").mockResolvedValue([{ result: "REJECTED", pr_no: "PR1", pr_basic_sno: 7, request_mode: "NORMAL", next_approver: null }]);
+    const res = mockRes();
+    await PRController.approvePr(req({ pr_no: "PR1", action: "reject", comments: "Over budget", actor_id: "SPOOFED" }), res);
+
+    expect(res.status).not.toHaveBeenCalled();
+    const calls = sent();
+    expect(calls).toHaveLength(1);
+    expect(calls[0].url).toMatch(/\/api\/notifications\/decision$/);
+    expect(calls[0].headers).toHaveProperty("x-internal-secret");
+    expect(calls[0].body).toMatchObject({
+      entity: "PR", ref_id: 7, ref_no: "PR1", action: "reject", actor_id: "KKV100", reason: "Over budget", screen: "PRTrackingPage",
+      result: { result: "REJECTED" },
+    });
+  });
+
+  it("an approval sends only the fields needed to tell final from mid-chain", async () => {
+    jest.spyOn(PRService, "approvePr").mockResolvedValue([{ result: "SUCCESS", pr_no: "PR1", pr_basic_sno: 7, request_mode: "NORMAL", next_approver: "KKV107", approved_on: "x" }]);
+    await PRController.approvePr(req({ pr_no: "PR1", action: "approve", comments: "" }), mockRes());
+    expect(sent()[0].body.result).toEqual({ result: "SUCCESS", next_approver: "KKV107" });
+    expect(sent()[0].body.action).toBe("approve");
+  });
+
+  it("a notification-service that is down or slow never fails the approval", async () => {
+    jest.spyOn(PRService, "approvePr").mockResolvedValue(success);
+    fetchSpy.mockRejectedValue(new Error("connect ECONNREFUSED"));
+    const res = mockRes();
+    await PRController.approvePr(req({ pr_no: "PR1", action: "approve" }), res);
+    await new Promise((r) => setImmediate(r)); // let the un-awaited notice settle
+    expect(res.status).not.toHaveBeenCalled();
+    expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ success: true }));
+  });
+
+  it("nothing is sent when the engine refuses the action", async () => {
+    const err = new Error("This Purchase Request is no longer pending approval.");
+    err.userFacing = true;
+    jest.spyOn(PRService, "approvePr").mockRejectedValue(err);
+    const res = mockRes();
+    await PRController.approvePr(req({ pr_no: "PR1", action: "approve" }), res);
+    expect(res.status).toHaveBeenCalledWith(400);
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+});

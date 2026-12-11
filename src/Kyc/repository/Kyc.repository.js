@@ -124,11 +124,18 @@ class KYCRepo {
     }
   }
 
-  async getPendingApprovals(ecno) {
+  // view = 'all' (sql/182): every KYC the user raised, holds, acted on or sees through their scope (Pending / Approved / Rejected),
+  // newest first and capped; without it: only what is waiting on the user (as before).
+  async getPendingApprovals(ecno, { view, hierarchy } = {}) {
     try {
       console.log("Fetching pending approvals for ECNO:", ecno);
       const request = mssqlPool.request();
       request.input('Ecno', mssql.VarChar(50), ecno);
+      if (view === 'all') {
+        request.input('View', mssql.VarChar(10), 'all');
+        request.input('Hierarchy', mssql.NVarChar(mssql.MAX), JSON.stringify(hierarchy ?? []));
+        request.input('Limit', mssql.Int, 300);
+      }
 
       const result = await request.execute(this.storedProcedures.getPendingApprovals);
       return result.recordset;

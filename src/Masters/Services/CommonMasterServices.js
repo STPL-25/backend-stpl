@@ -33,6 +33,9 @@ class CommonMasterServices {
     static async searchProductOptions(params) {
         return this.commonMasterRepository.searchProductOptions(params);
     }
+    static async searchHsnOptions(params) {
+        return this.commonMasterRepository.searchHsnOptions(params);
+    }
     static async getRequiredMasterForOptions(data, hierarchyJson) {
         return this.commonMasterRepository.getRequiredMasterForOptions(data, hierarchyJson);
     }

@@ -3,6 +3,7 @@ import { dispatchServicePo } from "../../ServiceAgreement/services/ServicePoDisp
 import { notifyApproversNow } from "../../ServiceAgreement/jobs/AgreementPoJob.js";
 import { invalidateCacheByPattern } from "../../Middleware/redisCache.js";
 import { ftpUploader } from "../../Utils/ImagesUpload/ImgUpload.js";
+import { notifyDecision } from "../../Utils/Notify/notifyClient.js";
 
 const INVOICE_SUBDIRECTORY = "NON_TRADE_DATAS/SERVICE_PO_INVOICES";
 
@@ -90,6 +91,16 @@ class ServicePoController {
 
       req.io.to("service_po:approval").emit("service_po:approval:updated", { cycle_sno, action, approved_by: ecno });
       notifyApproversNow(req.io);
+      // Tell whoever filed the cycle's entry what the approver decided. Not awaited and never throws.
+      notifyDecision({
+        entity: "SERVICE_PO",
+        ref_id: cycle_sno,
+        action,
+        result: data?.[0],
+        actor_id: ecno,
+        reason: comments,
+        screen: "ServicePoPage",
+      });
 
       res.json({ success: true, data });
 
@@ -158,7 +169,9 @@ class ServicePoController {
       const ecno = req.user_ecno;
       if (!ecno) return res.status(401).json({ success: false, error: "Unauthorized" });
 
-      const data = await ServicePoService.getServicePoCyclesForApproval(ecno);
+      // ?view=all -> the Pending / Approved / Rejected lists (everything the user is involved in); default = pending for them
+      const scope = req.query?.view === "all" ? { view: "all", hierarchy: req.hierarchyJson ?? [] } : undefined;
+      const data = await ServicePoService.getServicePoCyclesForApproval(ecno, scope);
       res.json({ success: true, data });
     } catch (error) {
       res.status(500).json({ success: false, error: error.message });

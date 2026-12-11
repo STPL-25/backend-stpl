@@ -3,6 +3,7 @@ import { invalidateCache, invalidateCacheByPattern } from "../../Middleware/redi
 import { notifyApproversNow } from "../../ServiceAgreement/jobs/AgreementPoJob.js";
 import PurchaseTeamService from "../../PurchaseTeam/services/PurchaseTeam.service.js";
 import { ftpUploader } from "../../Utils/ImagesUpload/ImgUpload.js";
+import { notifyDecision } from "../../Utils/Notify/notifyClient.js";
 
 const DOC_SUBDIRECTORY = "NON_TRADE_DATAS/SPECIAL_AGREEMENTS";
 const ROOM = "special_agreement:approval";
@@ -112,6 +113,16 @@ class SpecialAgreementController {
       });
       notifyChange(req, { special_agreement_sno, action, approved_by: ecno });
       notifyApproversNow(req.io);
+      // Tell whoever raised the agreement what the approver decided. Not awaited and never throws.
+      notifyDecision({
+        entity: "SPECIAL_AGREEMENT",
+        ref_id: special_agreement_sno,
+        action,
+        result: data?.[0],
+        actor_id: ecno,
+        reason: comments,
+        screen: "SpecialAgreementPage",
+      });
       res.json({ success: true, data });
     } catch (error) {
       console.error("Error in approveSpecialAgreement:", error.message);
@@ -131,7 +142,8 @@ class SpecialAgreementController {
     try {
       const ecno = req.user_ecno;
       if (!ecno) return res.status(401).json({ success: false, error: "Unauthorized" });
-      res.json({ success: true, data: await SpecialAgreementService.listForApproval(ecno) });
+      const scope = req.query?.view === "all" ? { view: "all", hierarchy: req.hierarchyJson ?? [] } : undefined;
+      res.json({ success: true, data: await SpecialAgreementService.listForApproval(ecno, scope) });
     } catch (error) {
       sendError(res, error);
     }

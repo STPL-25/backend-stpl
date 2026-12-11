@@ -21,14 +21,19 @@ export function normalizeLimit(limit) {
 
 /**
  * options: [{ label, value, prod_code, ... }] (the ProductMaster option shape).
+ * services (optional, the PR page only): the active services in the same option shape (value 'S<service_sno>',
+ *   item_type 'service'). They are searched together with the products; with no keyword, a few slots of the first page
+ *   are kept for them so they are visible without typing even when the product list alone would fill the page.
  *  - ids (non-empty): return exactly those products — used to show the label of an already-chosen product.
  *  - q: every whitespace-separated word must appear in the product name or code (any order, case-insensitive).
  *    Ranking: name/code starts with the text > a word starts with it > anywhere; ties keep master-data order.
  *  - empty q: the first `limit` products.
  * Returns { items, total } where total is the number of matches before the limit was applied.
  */
-export function searchProductOptions(options, { q, limit, ids } = {}) {
-  const list = Array.isArray(options) ? options : [];
+export function searchProductOptions(options, { q, limit, ids, services } = {}) {
+  const products = Array.isArray(options) ? options : [];
+  const svc = Array.isArray(services) ? services : [];
+  const list = svc.length ? [...products, ...svc] : products;
 
   if (Array.isArray(ids) && ids.length > 0) {
     const wanted = new Set(ids.slice(0, PRODUCT_SEARCH_MAX_IDS).map(String));
@@ -38,7 +43,13 @@ export function searchProductOptions(options, { q, limit, ids } = {}) {
 
   const max = normalizeLimit(limit);
   const text = norm(typeof q === "string" ? q : "").trim().slice(0, MAX_QUERY_LENGTH);
-  if (!text) return { items: list.slice(0, max), total: list.length };
+  if (!text) {
+    if (!svc.length) return { items: list.slice(0, max), total: list.length };
+    const reserve = Math.min(svc.length, Math.max(1, Math.floor(max / 5)));
+    const fromProducts = Math.min(products.length, max - reserve);
+    const fromServices = Math.min(svc.length, max - fromProducts);
+    return { items: [...products.slice(0, fromProducts), ...svc.slice(0, fromServices)], total: list.length };
+  }
 
   const tokens = text.split(/\s+/);
   const scored = [];

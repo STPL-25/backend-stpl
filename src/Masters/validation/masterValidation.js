@@ -1,4 +1,5 @@
 import { validateCompanyFormat, normalizeCompanyRecord } from "./companyRules.js";
+import { validateBranchFormat, normalizeBranchRecord } from "./branchRules.js";
 
 // Server-side mirror of the "require" flags in
 // nt-frontend-stpl/src/FieldDatas/Data.tsx (useXxxMasterFields). The client
@@ -74,6 +75,8 @@ const REQUIRED_FIELDS = {
   // delimiter / has_header / line_ending / quote_text default in the stored procedure (sql/149).
   BankFileFormatMaster: ["format_name"],
   BankFileFormatColumnMaster: ["format_sno", "position", "source_field"],
+  // The digits-only / 2-8 length / unique / 0-100 rate rules are enforced in sp_nt_CreateHsnRecords (sql/168).
+  HsnMaster: ["hsn_code", "hsn_description"],
 };
 
 // Fields that are only mandatory conditionally on another field's value.
@@ -102,12 +105,19 @@ function isBlank(value) {
 // Only masters listed here get them; every other master keeps the required-field check alone.
 const FORMAT_RULES = {
   CompanyMaster: (row, options) => validateCompanyFormat(row, options),
+  // Optional contact Mobile No. / Email of a branch (sql/170) - printed on the Purchase Order PDF.
+  BranchMaster: (row, options) => validateBranchFormat(row, options),
 };
 
 // Identifiers are trimmed / upper-cased before they are checked and stored.
 const NORMALIZERS = {
   CompanyMaster: normalizeCompanyRecord,
+  BranchMaster: normalizeBranchRecord,
 };
+
+// Masters whose UPDATE also refuses to blank a field REQUIRED_FIELDS lists. Other masters in FORMAT_RULES get only their
+// format checks on update, exactly as before - a Branch edit must not start failing on an old row's blank address field.
+const BLANKING_CHECKED_ON_UPDATE = new Set(["CompanyMaster"]);
 
 function validateOneRow(masterField, data) {
   const required = REQUIRED_FIELDS[masterField];
@@ -172,17 +182,19 @@ export function validateMasterUpdate(masterFieldRaw, body) {
   NORMALIZERS[masterField]?.(body);
   const errors = [];
 
-  const blanked = (REQUIRED_FIELDS[masterField] ?? []).filter(
-    (field) => Object.prototype.hasOwnProperty.call(body, field) && isBlank(body[field])
-  );
-  if (blanked.length > 0) errors.push(`Cannot be blank: ${blanked.join(", ")}`);
-
-  // GST / TAN / CIN: required unless GST is explicitly not applicable (same rule as create).
-  if (body.is_gst_applicable === "Y") {
-    const blankedConditional = (CONDITIONAL_RULES[masterField]?.(body) ?? []).filter((field) =>
-      Object.prototype.hasOwnProperty.call(body, field)
+  if (BLANKING_CHECKED_ON_UPDATE.has(masterField)) {
+    const blanked = (REQUIRED_FIELDS[masterField] ?? []).filter(
+      (field) => Object.prototype.hasOwnProperty.call(body, field) && isBlank(body[field])
     );
-    if (blankedConditional.length > 0) errors.push(`Cannot be blank: ${blankedConditional.join(", ")}`);
+    if (blanked.length > 0) errors.push(`Cannot be blank: ${blanked.join(", ")}`);
+
+    // GST / TAN / CIN: required unless GST is explicitly not applicable (same rule as create).
+    if (body.is_gst_applicable === "Y") {
+      const blankedConditional = (CONDITIONAL_RULES[masterField]?.(body) ?? []).filter((field) =>
+        Object.prototype.hasOwnProperty.call(body, field)
+      );
+      if (blankedConditional.length > 0) errors.push(`Cannot be blank: ${blankedConditional.join(", ")}`);
+    }
   }
 
   errors.push(...formatErrorsFor(masterField, body, { partial: true }));

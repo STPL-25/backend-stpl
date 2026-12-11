@@ -15,8 +15,8 @@ class PRService {
     return this.PRRepository.getWorkflowDepartments(variant);
   }
 
-  static async getPrRecords(ecno, hierarchyJson) {
-    return this.PRRepository.getPrRecords(ecno, hierarchyJson);
+  static async getPrRecords(ecno, hierarchyJson, options) {
+    return this.PRRepository.getPrRecords(ecno, hierarchyJson, options);
   }
 
   static async approvePr(approvalData) {

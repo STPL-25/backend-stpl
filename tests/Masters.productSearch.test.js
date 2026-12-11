@@ -94,3 +94,47 @@ describe("normalizeLimit", () => {
     expect(normalizeLimit(9999)).toBe(PRODUCT_SEARCH_MAX_LIMIT);
   });
 });
+
+// The PR page's Product field also lists services (value 'S<service_sno>', item_type 'service').
+describe("searchProductOptions with services", () => {
+  const svc = (n, label, prod_code = "") => ({ value: `S${n}`, label, prod_code, item_type: "service", service_sno: n, uom_sno: null });
+  const services = [svc(1, "AWS Cloud Payment", "AWS"), svc(2, "Office Rent", "RENT")];
+
+  test("without `services` nothing changes", () => {
+    expect(searchProductOptions(products, { q: "" }).total).toBe(5);
+    expect(searchProductOptions(products, { q: "", services: [] }).total).toBe(5);
+  });
+
+  test("a keyword finds a service by name or code, alongside products", () => {
+    expect(values(searchProductOptions(products, { q: "rent", services }))).toEqual(["S2"]);
+    expect(values(searchProductOptions(products, { q: "aws", services }))).toEqual(["S1"]);
+    expect(values(searchProductOptions(products, { q: "pipe", services })).filter((v) => typeof v === "string")).toEqual([]);
+  });
+
+  test("a keyword matching both a product and a service returns both, best match first", () => {
+    const mixed = [...products, p(6, "Rent-a-Car Voucher", "SRV-1")];
+    const r = searchProductOptions(mixed, { q: "rent", services });
+    expect(values(r)).toEqual(expect.arrayContaining([6, "S2"]));
+    expect(r.total).toBe(2);
+  });
+
+  test("no keyword: services are visible on the first page even when products would fill it", () => {
+    const many = Array.from({ length: 200 }, (_, i) => p(i + 1, `Item ${i + 1}`));
+    const r = searchProductOptions(many, { q: "", limit: 50, services });
+    expect(r.items).toHaveLength(50);
+    expect(values(r).filter((v) => typeof v === "string")).toEqual(["S1", "S2"]);
+    expect(values(r).slice(0, 48)).toEqual(Array.from({ length: 48 }, (_, i) => i + 1));
+    expect(r.total).toBe(202);
+  });
+
+  test("no keyword with few products: all of them plus the services", () => {
+    const r = searchProductOptions(products, { q: "", limit: 50, services });
+    expect(values(r)).toEqual([1, 2, 3, 4, 5, "S1", "S2"]);
+    expect(r.total).toBe(7);
+  });
+
+  test("ids: a chosen service is found by its 'S<n>' value", () => {
+    expect(values(searchProductOptions(products, { ids: ["S2", 3], services })).sort()).toEqual([3, "S2"]);
+    expect(values(searchProductOptions(products, { ids: ["S2"] }))).toEqual([]);
+  });
+});

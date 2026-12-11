@@ -233,12 +233,26 @@ class CommonMasterControllers {
     }
   }
 
-  // Keyword search for the product pickers. Body: { q?: string, limit?: number (1-100, default 50), ids?: (string|number)[] }.
+  // Keyword search for the product pickers. Body: { q?: string, limit?: number (1-100, default 50), ids?: (string|number)[],
+  // includeServices?: true (PR page only: also list the active services, value 'S<service_sno>') }.
   // Responds { success, data: { items: [{label, value, prod_code, uom_sno, uom_name, prod_uom_con_uom_sno}], total } }.
   static async searchProductOptions(req, res) {
     try {
-      const { q, limit, ids } = req.body ?? {};
-      const data = await CommonMasterServices.searchProductOptions({ q, limit, ids });
+      const { q, limit, ids, includeServices } = req.body ?? {};
+      const data = await CommonMasterServices.searchProductOptions({ q, limit, ids, includeServices: includeServices === true });
+      res.json({ success: true, data });
+    } catch (error) {
+      res.status(500).json({ success: false, error: error.message });
+    }
+  }
+
+  // Keyword search for the Product form's HSN picker. Body: { q?: string (words are matched against the description, or the
+  // start of the code), limit?: number (1-100, default 50) }.
+  // Responds { success, data: { items: [{label, value: hsn_code, hsn_code, hsn_description, gst_rate, rate_basis}], total } }.
+  static async searchHsnOptions(req, res) {
+    try {
+      const { q, limit } = req.body ?? {};
+      const data = await CommonMasterServices.searchHsnOptions({ q, limit });
       res.json({ success: true, data });
     } catch (error) {
       res.status(500).json({ success: false, error: error.message });

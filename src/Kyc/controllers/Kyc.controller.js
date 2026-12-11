@@ -5,7 +5,7 @@ import { invalidateCache } from "../../Middleware/redisCache.js";
 import { decryptFormPayload } from "../../Middleware/payloadCrypto.js";
 import { validateKycCreate } from "../validation/kycValidation.js";
 import CommonMasterServices from "../../Masters/Services/CommonMasterServices.js";
-import { createInAppNotification, notifySupplier } from "../../Utils/Notify/notifyClient.js";
+import { createInAppNotification, notifySupplier, notifyDecision } from "../../Utils/Notify/notifyClient.js";
 import SupplierOnboardingService from "../../SupplierOnboarding/SupplierOnboarding.service.js";
 
 // Only these masters are exposed to anonymous /api/public_kyc callers —
@@ -29,6 +29,7 @@ class KYCControllers {
       const data = await KYCServices.getSupplierStatusList(req.hierarchyJson);
       res.json({ success: true, data, count: data.length });
     } catch (error) {
+      console.log(error);
       res.status(500).json({ success: false, error: error.message });
     }
   }
@@ -77,7 +78,9 @@ class KYCControllers {
     try {
       // req.user_ecno falls back to login_id for non-staff sessions, which have no ecno
       console.log("Authenticated user ecno:", req.user_ecno);
-      const data = await KYCServices.getPendingApprovals(req.user_ecno);
+      // ?view=all -> the Pending / Approved / Rejected lists (everything the user is involved in); default = waiting on the user
+      const scope = req.query?.view === 'all' ? { view: 'all', hierarchy: req.hierarchyJson ?? [] } : undefined;
+      const data = await KYCServices.getPendingApprovals(req.user_ecno, scope);
       res.json({ success: true, data, count: data.length });
     } catch (error) {
       console.log(error);
@@ -116,6 +119,18 @@ class KYCControllers {
         kyc_basic_info_sno,
         action,
         approved_by: ecno,
+      });
+
+      // Tell whoever raised the KYC what the approver decided. Not awaited and never throws: the decision is
+      // already committed. (An ERROR row from the procedure is ignored by the notifier - nothing was decided.)
+      notifyDecision({
+        entity: "KYC",
+        ref_id: kyc_basic_info_sno,
+        action,
+        result: Array.isArray(data) ? data[0] : data,
+        actor_id: ecno,
+        reason: comments,
+        screen: "SupplierStatusPage",
       });
 
       res.json({ success: true, data, message: `KYC ${action === "approve" ? "approved" : "rejected"} successfully` });

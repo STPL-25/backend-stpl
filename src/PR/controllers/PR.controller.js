@@ -2,6 +2,7 @@ import PRService from "../services/PR.service.js";
 import PurchaseTeamService from "../../PurchaseTeam/services/PurchaseTeam.service.js";
 import { ftpUploader } from "../../Utils/ImagesUpload/ImgUpload.js";
 import { invalidateCacheByPattern } from "../../Middleware/redisCache.js";
+import { notifyDecision } from "../../Utils/Notify/notifyClient.js";
 
 // Helper: extract authenticated user from JWT payload (array or object)
 function getAuthUser(req) {
@@ -91,7 +92,8 @@ class PRController {
     try {
       const ecno = req.user_ecno; // Use the authenticated user's ecno from JWT payload
       console.log("Authenticated user ecno:", ecno);
-      const data = await PRService.getPrRecords(ecno, req.hierarchyJson);
+      // ?view=all -> the Pending / Approved / Rejected lists; default = what is waiting on the user
+      const data = await PRService.getPrRecords(ecno, req.hierarchyJson, req.query?.view === "all" ? { view: "all" } : undefined);
       res.json({ success: true, data });
     } catch (error) {
       res.status(500).json({ success: false, error: error.message });
@@ -176,6 +178,19 @@ class PRController {
           payload: { approved_by: ecno, comments },
         });
       }
+
+      // Tell whoever raised the PR what the approver decided (approve / reject / send back to them).
+      // Not awaited and never throws: the decision is already committed.
+      notifyDecision({
+        entity: "PR",
+        ref_id: approvalRow?.pr_basic_sno,
+        ref_no: pr_no,
+        action,
+        result: approvalRow,
+        actor_id: ecno,
+        reason: comments,
+        screen: "PRTrackingPage",
+      });
 
       res.json({ success: true, data, auto_po, message:  `successfully`});
     } catch (error) {
