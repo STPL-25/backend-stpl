@@ -130,7 +130,7 @@ const ALERT_COPY = {
     type: "error",
     title: `Service PO overdue — ${plural(r.days_late)} late`,
     message: `${r.service_name} (${r.agreement_no}) — PO date was ${when}, still ${
-      r.cycle_status === "PENDING_ENTRY" ? "awaiting rate entry" : "awaiting approval"
+      r.cycle_status === "PENDING_ENTRY" ? "awaiting rate / invoice entry" : "awaiting approval"
     }. ${plural(r.days_late)} late.`,
   }),
 };

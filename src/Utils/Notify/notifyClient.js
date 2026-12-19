@@ -96,18 +96,76 @@ async function notifyDecision({ entity, ref_id, ref_no, action, result, actor_id
   }
 }
 
-function sendSupplierInviteEmail({ to, companyName, suppCode, tempPassword, portalUrl }) {
-  return callEmailApi("supplier-invite", { to, companyName, suppCode, tempPassword, portalUrl });
+/**
+ * WhatsApp through notification-service (the only place that holds the gateway credentials). Same contract as the e-mail
+ * calls: resolves { sent, reason? } and never throws. `to` is one mobile number or an array; notification-service
+ * normalises them (91 added when missing). A built-in message is picked by `template` (notification-service
+ * src/whatsapp/whatsapp.templates.js: po_generated | supplier_onboarding | kyc_resubmit | schedule_alert) and `data` is the
+ * same object the matching e-mail endpoint takes.
+ */
+async function sendWhatsAppTemplate({ template, to, data }) {
+  if (!to || (Array.isArray(to) && to.length === 0)) return { sent: false, reason: "no WhatsApp number" };
+  try {
+    const resp = await fetch(`${NOTIFICATION_SERVICE_URL}/api/notify/whatsapp/template`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-internal-secret": INTERNAL_BROADCAST_SECRET },
+      body: JSON.stringify({ template, to, data }),
+      signal: AbortSignal.timeout(15000),
+    });
+    const body = await resp.json().catch(() => ({}));
+    if (!resp.ok) return { sent: false, reason: body.message || `notification-service HTTP ${resp.status}` };
+    return { sent: Boolean(body.sent), reason: body.reason };
+  } catch (err) {
+    return { sent: false, reason: err.message };
+  }
 }
 
-function sendNonStaffInviteEmail({ to, fullName, designationName, loginId, tempPassword, portalUrl }) {
-  return callEmailApi("nonstaff-invite", { to, fullName, designationName, loginId, tempPassword, portalUrl });
+/** Generic: any approved template id, for a message that has no built-in template yet. */
+async function sendWhatsApp({ templateId, to, text, variables, payload }) {
+  try {
+    const resp = await fetch(`${NOTIFICATION_SERVICE_URL}/api/notify/whatsapp/send`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-internal-secret": INTERNAL_BROADCAST_SECRET },
+      body: JSON.stringify({ templateId, to, text, variables, payload }),
+      signal: AbortSignal.timeout(15000),
+    });
+    const body = await resp.json().catch(() => ({}));
+    if (!resp.ok) return { sent: false, reason: body.message || `notification-service HTTP ${resp.status}` };
+    return { sent: Boolean(body.sent), reason: body.reason };
+  } catch (err) {
+    return { sent: false, reason: err.message };
+  }
+}
+
+/** `pdfUrl` = a public link to the PO PDF (sent as the message's document); without it the text-only template is used. */
+const sendPOGeneratedWhatsApp = ({ to, companyName, poNo, poDate, requiredDate, totalAmount, portalUrl, pdfUrl, pdfFilename }) =>
+  sendWhatsAppTemplate({ template: "po_generated", to, data: { companyName, poNo, poDate, requiredDate, totalAmount, portalUrl, pdfUrl, pdfFilename } });
+
+const sendSupplierOnboardingWhatsApp = ({ to, supplierName, companyNames, link, expiresAt }) =>
+  sendWhatsAppTemplate({ template: "supplier_onboarding", to, data: { supplierName, companyNames, link, expiresAt } });
+
+/** Portal login (supplier code + temporary password + portal URL) on WhatsApp. */
+const sendSupplierLoginWhatsApp = ({ to, companyName, suppCode, tempPassword, portalUrl }) =>
+  sendWhatsAppTemplate({ template: "supplier_login", to, data: { companyName, suppCode, tempPassword, portalUrl } });
+
+const sendNonStaffLoginWhatsApp = ({ to, fullName, loginId, tempPassword, portalUrl }) =>
+  sendWhatsAppTemplate({ template: "nonstaff_login", to, data: { fullName, loginId, tempPassword, portalUrl } });
+
+const sendKycResubmitWhatsApp = ({ to, companyName, reason, link, expiresAt }) =>
+  sendWhatsAppTemplate({ template: "kyc_resubmit", to, data: { companyName, reason, link, expiresAt } });
+
+function sendSupplierInviteEmail({ to, companyName, suppCode, tempPassword, portalUrl, scope }) {
+  return callEmailApi("supplier-invite", { to, companyName, suppCode, tempPassword, portalUrl, scope });
+}
+
+function sendNonStaffInviteEmail({ to, fullName, designationName, loginId, tempPassword, portalUrl, scope }) {
+  return callEmailApi("nonstaff-invite", { to, fullName, designationName, loginId, tempPassword, portalUrl, scope });
 }
 
 /** pdfBuffer is a Node Buffer — base64-encoded here since it has to cross HTTP/JSON. */
 function sendPOGeneratedEmail({
   to, companyName, poNo, poDate, requiredDate, items, totalAmount,
-  termsConditions, deliveryAddress, portalUrl, pdfBuffer, pdfFilename,
+  termsConditions, deliveryAddress, portalUrl, pdfBuffer, pdfFilename, scope,
 }) {
   const attachment = pdfBuffer
     ? { filename: pdfFilename || `${poNo}.pdf`, contentBase64: Buffer.from(pdfBuffer).toString("base64"), contentType: "application/pdf" }
@@ -115,30 +173,30 @@ function sendPOGeneratedEmail({
 
   return callEmailApi("po-generated", {
     to, companyName, poNo, poDate, requiredDate, items, totalAmount,
-    termsConditions, deliveryAddress, portalUrl, attachment,
+    termsConditions, deliveryAddress, portalUrl, attachment, scope,
   });
 }
 
 /** Request For Quotation / reminder / revision request. kind: 'request' | 'reminder' | 'revision'. */
 function sendRfqRequestEmail({
-  to, companyName, rfqNo, kind, dueDate, notes, revisionNote, buyerCompany, items, suppCode, portalUrl,
+  to, companyName, rfqNo, kind, dueDate, notes, revisionNote, buyerCompany, items, suppCode, portalUrl, scope,
 }) {
   return callEmailApi("rfq-request", {
-    to, companyName, rfqNo, kind, dueDate, notes, revisionNote, buyerCompany, items, suppCode, portalUrl,
+    to, companyName, rfqNo, kind, dueDate, notes, revisionNote, buyerCompany, items, suppCode, portalUrl, scope,
   });
 }
 
 /** The private link a supplier uses to correct a rejected KYC (sql/155). `link` is the full https URL with its token. */
-function sendKycResubmitEmail({ to, companyName, reason, link, expiresAt }) {
-  return callEmailApi("kyc-resubmit", { to, companyName, reason, link, expiresAt });
+function sendKycResubmitEmail({ to, companyName, reason, link, expiresAt, scope }) {
+  return callEmailApi("kyc-resubmit", { to, companyName, reason, link, expiresAt, scope });
 }
 
 /**
  * The private link a new supplier uses to register (sql/164). `link` is the full https URL with its encrypted token,
  * `companyNames` the companies the supplier is being invited for.
  */
-function sendSupplierOnboardingEmail({ to, supplierName, companyNames, link, expiresAt, note }) {
-  return callEmailApi("supplier-onboarding", { to, supplierName, companyNames, link, expiresAt, note });
+function sendSupplierOnboardingEmail({ to, supplierName, companyNames, link, expiresAt, note, scope }) {
+  return callEmailApi("supplier-onboarding", { to, supplierName, companyNames, link, expiresAt, note, scope });
 }
 
-export { sendSupplierInviteEmail, sendNonStaffInviteEmail, sendPOGeneratedEmail, sendRfqRequestEmail, sendKycResubmitEmail, sendSupplierOnboardingEmail, createInAppNotification, notifySupplier, notifyDecision };
+export { sendSupplierInviteEmail, sendNonStaffInviteEmail, sendPOGeneratedEmail, sendRfqRequestEmail, sendKycResubmitEmail, sendSupplierOnboardingEmail, createInAppNotification, notifySupplier, notifyDecision, sendWhatsApp, sendWhatsAppTemplate, sendPOGeneratedWhatsApp, sendSupplierOnboardingWhatsApp, sendKycResubmitWhatsApp, sendSupplierLoginWhatsApp, sendNonStaffLoginWhatsApp };

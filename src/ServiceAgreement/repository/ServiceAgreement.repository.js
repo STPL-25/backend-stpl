@@ -214,6 +214,18 @@ class ServiceAgreementRepository {
     }
   }
 
+  // The supplier's contact + how it wants POs (sp_nt_GetKycSupplierContact, sql/194) - same lookup the regular PO flow uses.
+  async getVendorContact(vendor_sno) {
+    try {
+      const request = mssqlPool.request();
+      request.input("kyc_basic_info_sno", mssql.Int, vendor_sno);
+      const result = await request.execute("sp_nt_GetKycSupplierContact");
+      return result.recordset?.[0] ?? null;
+    } catch (error) {
+      throw new Error(`Database error: ${error.message}`);
+    }
+  }
+
   // Same shared po_history_data audit row the regular PO-email flow already
   // logs via sp_nt_LogPOSentToSupplier (sql/29_pr_tracking.sql,
   // PurchaseTeamRepository.logPOSentToSupplier) — reused as-is for the

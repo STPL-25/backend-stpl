@@ -1,7 +1,7 @@
 import bcrypt from "bcryptjs";
 import crypto from "crypto";
 import NonStaffUserRepository from "../repository/NonStaffUser.repository.js";
-import { sendNonStaffInviteEmail } from "../../Utils/Notify/notifyClient.js";
+import { sendNonStaffInviteEmail, sendNonStaffLoginWhatsApp } from "../../Utils/Notify/notifyClient.js";
 
 const SALT_ROUNDS = 10;
 const PORTAL_URL = process.env.NONSTAFF_PORTAL_URL || "http://localhost:5173/nonstaff";
@@ -39,7 +39,15 @@ class NonStaffUserService {
       portalUrl: PORTAL_URL,
     });
 
-    return { login, emailSent: mailResult.sent };
+    // Also on WhatsApp when a mobile number was given: login id, temporary password and the application URL. Best-effort.
+    let whatsappSent = false;
+    if (phone) {
+      const wa = await sendNonStaffLoginWhatsApp({ to: phone, fullName: full_name, loginId: login?.login_id, tempPassword, portalUrl: PORTAL_URL });
+      whatsappSent = Boolean(wa.sent);
+      if (!wa.sent) console.error(`Non-staff invite: WhatsApp to ${login?.login_id} not sent: ${wa.reason}`);
+    }
+
+    return { login, emailSent: mailResult.sent, whatsappSent };
   }
 
   static async login({ login_id, password }) {

@@ -172,6 +172,20 @@ class PurchaseTeamController {
     }
   }
 
+  static async deselectQuotation(req, res) {
+    try {
+      const user = getAuthUser(req);
+      const ecno = req.user_ecno ?? user?.ecno;
+      const { selectedQuotation } = req.body;
+      const data = await PurchaseTeamService.deselectQuotation(selectedQuotation, ecno);
+      const approvedPRs = await PurchaseTeamService.getApprovedPRs();
+      req.io?.to("purchase-team").emit("pt:split:updated", { data: approvedPRs });
+      res.json({ success: true, data, message: "Quotation deselected" });
+    } catch (error) {
+      res.status(500).json({ success: false, error: error.message });
+    }
+  }
+
   static async selectQuotation(req, res) {
     try {
       const user = getAuthUser(req);

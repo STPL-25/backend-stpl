@@ -293,6 +293,18 @@ class KYCRepo {
     }
   }
 
+  /** Saves how the supplier wants to receive POs (sql/194). */
+  async savePoDelivery({ kyc_basic_info_sno, po_channel, po_email, po_mobile }) {
+    try {
+      const request = mssqlPool.request();
+      request.input('jsonInput', mssql.NVarChar(mssql.MAX), JSON.stringify({ kyc_basic_info_sno, po_channel, po_email, po_mobile }));
+      const result = await request.execute("sp_nt_SaveKycPoDelivery");
+      return result.recordset?.[0];
+    } catch (error) {
+      throw new Error(`Database error: ${error.message}`);
+    }
+  }
+
   async getSupplierContact(kyc_basic_info_sno) {
     try {
       const request = mssqlPool.request();

@@ -48,6 +48,11 @@ class ServicePoService {
     return this.repo.submitServicePoEntry(payload);
   }
 
+  // Fixed cycles: the supplier invoice is uploaded BEFORE approval (sql/192).
+  static async submitFixedInvoice(payload) {
+    return this.repo.submitFixedInvoice(payload);
+  }
+
   static async approveServicePoCycle(approvalData) {
     return this.repo.approveServicePoCycle(approvalData);
   }

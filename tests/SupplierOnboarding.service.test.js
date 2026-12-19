@@ -4,8 +4,9 @@ import { describe, it, expect, jest, beforeEach } from "@jest/globals";
 
 const repo = { create: jest.fn(), open: jest.fn(), markSent: jest.fn(), renew: jest.fn(), revoke: jest.fn(), list: jest.fn() };
 const sendSupplierOnboardingEmail = jest.fn();
+const sendSupplierOnboardingWhatsApp = jest.fn();
 jest.unstable_mockModule("../src/SupplierOnboarding/SupplierOnboarding.repository.js", () => ({ default: function Repo() { return repo; } }));
-jest.unstable_mockModule("../src/Utils/Notify/notifyClient.js", () => ({ sendSupplierOnboardingEmail }));
+jest.unstable_mockModule("../src/Utils/Notify/notifyClient.js", () => ({ sendSupplierOnboardingEmail, sendSupplierOnboardingWhatsApp }));
 
 const { default: Service, maskRecipient, onboardingBaseUrl, onboardingLink } = await import("../src/SupplierOnboarding/SupplierOnboarding.service.js");
 const { openOnboardingToken, sealOnboardingToken, resetOnboardingKeyCache } = await import("../src/SupplierOnboarding/onboardingToken.js");
@@ -119,10 +120,20 @@ describe("createAndSend", () => {
     expect(repo.create).toHaveBeenCalledWith(expect.objectContaining({ companies: [2] }));
   });
 
-  it.each([["SMS"], ["whatsapp"], ["pigeon"]])("SMS and the other channels are not set up yet: %s", async (channel) => {
+  it.each([["SMS"], ["pigeon"]])("SMS and the other channels are not set up yet: %s", async (channel) => {
     await expect(Service.createAndSend(input({ channel }))).rejects.toMatchObject({ userFacing: true, message: expect.stringMatching(/not set up yet/i) });
     expect(repo.create).not.toHaveBeenCalled();
     expect(sendSupplierOnboardingEmail).not.toHaveBeenCalled();
+  });
+
+  it("a WhatsApp invite goes out by WhatsApp to the cleaned number, not by e-mail", async () => {
+    sendSupplierOnboardingWhatsApp.mockResolvedValue({ sent: true });
+    repo.create.mockResolvedValueOnce({ link: linkRow({ channel: "WHATSAPP", recipient: "919876543210" }), companies: [GARSONS] }); // what the database stores
+    await Service.createAndSend(input({ channel: "whatsapp", recipient: "+91 98765-43210" }));
+    expect(repo.create).toHaveBeenCalledWith(expect.objectContaining({ channel: "WHATSAPP", recipient: "919876543210" }));
+    expect(sendSupplierOnboardingWhatsApp).toHaveBeenCalledWith(expect.objectContaining({ to: "919876543210" }));
+    expect(sendSupplierOnboardingEmail).not.toHaveBeenCalled();
+    await expect(Service.createAndSend(input({ channel: "WHATSAPP", recipient: "12345" }))).rejects.toMatchObject({ userFacing: true });
   });
 
   it("flattens line breaks in the free text so it cannot add mail headers or fake lines", async () => {

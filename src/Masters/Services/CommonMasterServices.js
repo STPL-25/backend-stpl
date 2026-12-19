@@ -12,6 +12,10 @@ class CommonMasterServices {
         return this.commonMasterRepository.getAllCompaniesUnscoped();
     }
 
+    static async getExistingCodes(table, column) {
+        return this.commonMasterRepository.getExistingCodes(table, column);
+    }
+
     static async getCommonMasterById(id, masterField) {
         return this.commonMasterRepository.getCommonMasterById(id, masterField);
     }

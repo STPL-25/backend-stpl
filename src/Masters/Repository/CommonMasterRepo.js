@@ -347,6 +347,18 @@ class CommonMasterRepo {
         return this.executeStoredProcedure(this.storedProcedureMap['CompanyMaster']);
     }
 
+    // Every value already stored in one code / prefix column - active and inactive rows alike, whatever the
+    // caller's org scope - so a generated code can never repeat an old one. `table` and `column` always come
+    // from AUTO_CODE_MASTERS (validation/autoCodes.js), never from a request.
+    async getExistingCodes(table, column) {
+        try {
+            const result = await mssqlPool.request().query(`SELECT [${column}] AS code FROM dbo.[${table}]`);
+            return result.recordset.map((r) => r.code);
+        } catch (error) {
+            throw new Error(`Database error: ${error.message}`);
+        }
+    }
+
     async executeStoredProcedure(procedureName, parameters) {
         try {
             const request = mssqlPool.request();

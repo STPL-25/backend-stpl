@@ -1,5 +1,6 @@
 import PurchaseTeamRepository from "../repository/PurchaseTeam.repository.js";
-import { sendPOGeneratedEmail, notifySupplier } from "../../Utils/Notify/notifyClient.js";
+import { notifySupplier } from "../../Utils/Notify/notifyClient.js";
+import { sendPoToSupplier } from "../../Utils/Notify/poDelivery.js";
 import { ftpUploader } from "../../Utils/ImagesUpload/ImgUpload.js";
 import { nanoid } from "nanoid";
 import { poWorkflowMissingMessage } from "../poWorkflowMessage.js";
@@ -65,6 +66,11 @@ class PurchaseTeamService {
     return this.repo.selectQuotation(selectedQuotation, selectedBy);
   }
 
+  static async deselectQuotation(selectedQuotation, selectedBy) {
+    await this.repo.assertCanSelectQuotation(selectedQuotation?.sq_basic_sno, selectedBy);
+    return this.repo.deselectQuotation(selectedQuotation, selectedBy);
+  }
+
   static async createPOFromQuotation(poData) {
     return this.repo.createPOFromQuotation(poData);
   }
@@ -109,35 +115,40 @@ class PurchaseTeamService {
 
     try {
       const contact = await this.repo.getVendorContact(vendor_sno);
-      if (!contact?.email) {
-        return { emailSent: false, reason: "No email on the vendor's KYC record", po_pdf_url };
-      }
+      if (!contact) return { emailSent: false, reason: "Vendor KYC record not found", po_pdf_url };
 
       const safeItems = Array.isArray(items) ? items : [];
       const totalAmount = safeItems.reduce(
         (sum, it) => sum + (Number(it.total_amount) || Number(it.qty) * Number(it.unit_price) || 0),
         0
       );
+      const companyName = contact.company_name || "Supplier";
 
-      const mailResult = await sendPOGeneratedEmail({
-        to: contact.email,
-        companyName: contact.company_name || "Supplier",
-        poNo: po_no,
-        poDate: po_date,
-        requiredDate: required_date,
-        items: safeItems,
-        totalAmount: totalAmount.toFixed(2),
-        termsConditions: terms_conditions,
-        deliveryAddress: delivery_address,
-        portalUrl: SUPPLIER_PORTAL_URL,
-        pdfBuffer,
-        pdfFilename,
+      // How the supplier wants POs (KYC: E-mail / WhatsApp / SMS, to the PO e-mail / mobile it gave; sql/194).
+      const result = await sendPoToSupplier({
+        contact,
+        email: {
+          companyName, poNo: po_no, poDate: po_date, requiredDate: required_date, items: safeItems, totalAmount: totalAmount.toFixed(2),
+          termsConditions: terms_conditions, deliveryAddress: delivery_address, portalUrl: SUPPLIER_PORTAL_URL, pdfBuffer, pdfFilename,
+          scope: { po_basic_sno }, // the E-mail Account master picks the sender account from the PO's company / department
+        },
+        whatsapp: { companyName, poNo: po_no, poDate: po_date, requiredDate: required_date, totalAmount: totalAmount.toFixed(2), portalUrl: SUPPLIER_PORTAL_URL, pdfUrl: po_pdf_url, pdfFilename },
       });
+      if (!result.sent) console.error(`PO ${po_no}: not delivered by ${result.channel}: ${result.reason}`);
 
-      return { emailSent: mailResult.sent, login_email: contact.email, po_pdf_url };
+      // emailSent keeps its old meaning for existing callers: "the PO reached the supplier by e-mail".
+      return {
+        emailSent: result.channel === "EMAIL" && result.sent,
+        sent: result.sent,
+        channel: result.channel,
+        sent_to: result.to,
+        login_email: contact.email,
+        po_pdf_url,
+        ...(result.reason ? { reason: result.reason } : {}),
+      };
     } catch (error) {
-      console.error("PO email failed:", error.message);
-      return { emailSent: false, reason: error.message, po_pdf_url };
+      console.error("PO delivery failed:", error.message);
+      return { emailSent: false, sent: false, reason: error.message, po_pdf_url };
     }
   }
 

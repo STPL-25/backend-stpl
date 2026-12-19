@@ -25,6 +25,7 @@ PurchaseTeamRouter.get("/getQuotationSupplyInfo", PurchaseTeamController.getQuot
 // Is a PO approval workflow configured for this scope? (quotation / RFQ cannot be raised without one - sql/159)
 PurchaseTeamRouter.get("/checkPoWorkflow", PurchaseTeamController.checkPoWorkflow);
 PurchaseTeamRouter.post("/selectQuotation", PurchaseTeamController.selectQuotation);
+PurchaseTeamRouter.post("/deselectQuotation", PurchaseTeamController.deselectQuotation);
 
 // Request For Quotation (sql/154): pick several suppliers -> they are mailed -> they quote in the supplier portal
 // (grn-service /api/supplier/rfqs) -> the buyer takes one version of each response as the final supplier quotation

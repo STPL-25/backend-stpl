@@ -161,6 +161,20 @@ class PurchaseTeamRepository {
     }
   }
 
+  // Clears the approver's pick (sql/196) so a mistaken selection can be undone.
+  async deselectQuotation(selectedQuotation, selectedBy) {
+    try {
+      const request = mssqlPool.request();
+      request.input("jsonInput", mssql.NVarChar(mssql.MAX), JSON.stringify({ ...selectedQuotation, selected_by: selectedBy }));
+      const result = await request.execute("sp_nt_DeselectSupplierQuotation");
+      const row = result.recordset?.[0];
+      if (row?.Status === "Failed") throw new Error(row.ErrorMessage);
+      return result.recordset;
+    } catch (error) {
+      throw new Error(`Database error: ${error.message}`);
+    }
+  }
+
   // ── CREATE PO FROM QUOTATION ────────────────────────────────────────────
   async createPOFromQuotation(poData) {
     return this.executeStoredProcedure("sp_nt_CreatePOFromQuotation", poData);

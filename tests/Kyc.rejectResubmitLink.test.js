@@ -5,7 +5,7 @@ import { describe, it, expect, jest, beforeEach } from "@jest/globals";
 const repo = { approveKyc: jest.fn(), getSupplierContact: jest.fn(), createSupplierLogin: jest.fn() };
 const issueAndSend = jest.fn();
 jest.unstable_mockModule("../src/Kyc/repository/Kyc.repository.js", () => ({ default: function KYCRepo() { return repo; } }));
-jest.unstable_mockModule("../src/Utils/Notify/notifyClient.js", () => ({ sendSupplierInviteEmail: jest.fn(), createInAppNotification: jest.fn(), notifySupplier: jest.fn(), notifyDecision: jest.fn() }));
+jest.unstable_mockModule("../src/Utils/Notify/notifyClient.js", () => ({ sendSupplierInviteEmail: jest.fn(), sendSupplierLoginWhatsApp: jest.fn(), createInAppNotification: jest.fn(), notifySupplier: jest.fn(), notifyDecision: jest.fn() }));
 jest.unstable_mockModule("../src/KycResubmit/KycResubmit.service.js", () => ({ default: { issueAndSend } }));
 
 const { default: KYCServices } = await import("../src/Kyc/services/Kyc.service.js");

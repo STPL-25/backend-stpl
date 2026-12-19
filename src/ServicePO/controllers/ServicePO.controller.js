@@ -8,24 +8,41 @@ import { notifyDecision } from "../../Utils/Notify/notifyClient.js";
 const INVOICE_SUBDIRECTORY = "NON_TRADE_DATAS/SERVICE_PO_INVOICES";
 
 class ServicePoController {
-  // Unfixed only — rate/discount/GST entry for a Pending Entry cycle.
-  // sp_nt_SubmitServicePoEntry throws if the cycle isn't Pending Entry, or
-  // if the entered amount exceeds the agreement's ceiling_amount.
+  // Pending Entry cycles. Unfixed: rate/discount/GST + invoice (sp_nt_SubmitServicePoEntry throws if the
+  // cycle isn't Pending Entry, or if the amount exceeds the agreement's ceiling_amount).
+  // Fixed (no rate_amount sent - the agreement's rate is already on the cycle): invoice only, then
+  // the cycle goes to approval (sp_nt_SubmitFixedServicePoInvoice, sql/192).
   static async submitServicePoEntry(req, res) {
     try {
       const ecno = req.user_ecno;
       if (!ecno) return res.status(401).json({ success: false, error: "Unauthorized" });
 
       const { cycle_sno, rate_amount, discount_pct, gst_pct, remarks, invoice_no, invoice_date, invoice_amount } = req.body;
-      if (!cycle_sno || !rate_amount) {
-        return res.status(400).json({ success: false, error: "cycle_sno and rate_amount are required" });
+      if (!cycle_sno) {
+        return res.status(400).json({ success: false, error: "cycle_sno is required" });
       }
+      const isFixedEntry = !rate_amount;
       // The supplier invoice is uploaded together with the rate. Checked up front so a missing
       // file is rejected before the entry is saved; the SP re-validates the fields.
       const invoiceFile = Array.isArray(req.files) ? req.files.find((f) => f.fieldname === "invoice_document") || req.files[0] : null;
       if (!invoiceFile) return res.status(400).json({ success: false, error: "The supplier invoice file is required" });
       if (!invoice_no || !invoice_date || !invoice_amount) {
         return res.status(400).json({ success: false, error: "invoice_no, invoice_date and invoice_amount are required" });
+      }
+
+      if (isFixedEntry) {
+        // Upload first: a failed upload leaves the cycle untouched, and the SP stores invoice + moves
+        // the cycle to approval in one transaction.
+        const fixedUrl = await ftpUploader.uploadFileIfExists(invoiceFile, INVOICE_SUBDIRECTORY);
+        if (!fixedUrl) return res.status(500).json({ success: false, error: "File upload failed, please try again" });
+        const fixedData = await ServicePoService.submitFixedInvoice({
+          cycle_sno: Number(cycle_sno), invoice_no, invoice_date, invoice_amount: Number(invoice_amount),
+          invoice_doc_url: fixedUrl, remarks, submitted_by: ecno,
+        });
+        await invalidateCacheByPattern(req.redisClient, "service_po:list:*");
+        req.io.to("service_po:approval").emit("service_po:approval:updated", { cycle_sno, action: "entry_submitted" });
+        notifyApproversNow(req.io);
+        return res.json({ success: true, data: fixedData });
       }
 
       const data = await ServicePoService.submitServicePoEntry({

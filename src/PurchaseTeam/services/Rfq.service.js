@@ -169,6 +169,7 @@ class RfqService {
           items,
           suppCode: s.supp_code,
           portalUrl: SUPPLIER_PORTAL_URL,
+          scope: { com_sno: header.com_sno, div_sno: header.div_sno, brn_sno: header.brn_sno, dept_sno: header.dept_sno }, // E-mail Account master
         });
         results.push({ ...base, sent: !!mail.sent, error: mail.sent ? undefined : (mail.reason ?? "The e-mail was not sent") });
       } catch (error) {

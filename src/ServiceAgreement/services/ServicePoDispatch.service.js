@@ -9,7 +9,8 @@
 // Called from both PO-issuance paths: inline at an agreement's final
 // approval (ServiceAgreement.controller.js) and from the hourly recurring
 // sweep (ServiceAgreement/jobs/AgreementPoJob.js).
-import { sendPOGeneratedEmail, createInAppNotification, notifySupplier } from "../../Utils/Notify/notifyClient.js";
+import { createInAppNotification, notifySupplier } from "../../Utils/Notify/notifyClient.js";
+import { sendPoToSupplier } from "../../Utils/Notify/poDelivery.js";
 import ServiceAgreementRepository from "../repository/ServiceAgreement.repository.js";
 
 const SUPPLIER_PORTAL_URL = process.env.SUPPLIER_PORTAL_URL || "http://localhost:5173/supplier";
@@ -65,8 +66,9 @@ async function dispatchServicePo(po_basic_sno) {
 
     // Bell inside the supplier portal, regardless of whether an e-mail address is on file.
     // Best-effort: a lookup/notify failure must not stop the e-mail or the audit row below.
+    let supplier_sno = null;
     try {
-      const supplier_sno = await repo.getPoVendorSno(po_basic_sno);
+      supplier_sno = await repo.getPoVendorSno(po_basic_sno);
       const result = await notifySupplier({
         supplier_sno,
         type: "success",
@@ -81,26 +83,29 @@ async function dispatchServicePo(po_basic_sno) {
       console.error(`Service PO dispatch: portal bell lookup failed for PO ${info.po_no}:`, error.message);
     }
 
-    if (info.vendor_email) {
-      const totalAmount = (Number(info.rate_amount) * Number(info.qty)).toFixed(2);
-      const mailResult = await sendPOGeneratedEmail({
-        to: info.vendor_email,
-        companyName: info.vendor_name || "Supplier",
-        poNo: info.po_no,
-        poDate: info.po_date,
-        requiredDate: info.required_date,
-        items: [{ prod_name: info.service_name, qty: info.qty, unit_price: info.rate_amount, total_amount: totalAmount }],
-        totalAmount,
-        termsConditions: null,
-        deliveryAddress: null,
-        portalUrl: SUPPLIER_PORTAL_URL,
-      });
-      if (!mailResult.sent) {
-        console.error(`Service PO dispatch: email to supplier failed for PO ${info.po_no}: ${mailResult.reason}`);
-      }
-    } else {
-      console.error(`Service PO dispatch: PO ${info.po_no}'s vendor has no email on file — skipping email, still logging as sent.`);
+    // The supplier's own choice (KYC: E-mail / WhatsApp / SMS, to the PO e-mail / mobile it gave). If its KYC cannot be read, fall
+    // back to the vendor e-mail this procedure already returns, exactly as before.
+    let contact = null;
+    try {
+      if (supplier_sno) contact = await repo.getVendorContact(supplier_sno);
+    } catch (error) {
+      console.error(`Service PO dispatch: supplier contact lookup failed for PO ${info.po_no}:`, error.message);
     }
+    contact = { ...(contact ?? {}), email: contact?.email || info.vendor_email };
+
+    const totalAmount = (Number(info.rate_amount) * Number(info.qty)).toFixed(2);
+    const companyName = info.vendor_name || "Supplier";
+    const result = await sendPoToSupplier({
+      contact,
+      email: {
+        companyName, poNo: info.po_no, poDate: info.po_date, requiredDate: info.required_date,
+        items: [{ prod_name: info.service_name, qty: info.qty, unit_price: info.rate_amount, total_amount: totalAmount }],
+        totalAmount, termsConditions: null, deliveryAddress: null, portalUrl: SUPPLIER_PORTAL_URL,
+        scope: { po_basic_sno }, // the E-mail Account master picks the sender account from the PO's company / department
+      },
+      whatsapp: { companyName, poNo: info.po_no, poDate: info.po_date, requiredDate: info.required_date, totalAmount, portalUrl: SUPPLIER_PORTAL_URL },
+    });
+    if (!result.sent) console.error(`Service PO dispatch: ${result.channel} to supplier failed for PO ${info.po_no}: ${result.reason}`);
 
     await repo.logPOSentToSupplier(po_basic_sno, info.created_by || "SYSTEM", "Service PO auto-issued and emailed to supplier.");
 

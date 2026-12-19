@@ -3,7 +3,7 @@ import crypto from "crypto";
 import bcrypt from "bcryptjs";
 import xml2js from "xml2js";
 import KYCRepo from "../repository/Kyc.repository.js";
-import { sendSupplierInviteEmail } from "../../Utils/Notify/notifyClient.js";
+import { sendSupplierInviteEmail, sendSupplierLoginWhatsApp } from "../../Utils/Notify/notifyClient.js";
 
 const { stripPrefix } = xml2js.processors;
 const GSTN_SERVICE_URL =
@@ -55,6 +55,22 @@ class KYCServices {
 
     if (kycBasicInfoSno && Array.isArray(orgMappings) && orgMappings.length > 0) {
       await this.kycRepository.createKYCOrgMappings(kycBasicInfoSno, orgMappings, kycPayload.created_by);
+    }
+
+    // How the supplier wants POs (E-mail / WhatsApp / SMS + the PO e-mail / mobile). Saved by its own small procedure so the large
+    // insert procedure stays untouched. The KYC is already created: a failure here must not lose it (POs then go by e-mail).
+    const { po_channel, po_email, po_mobile } = kycPayload;
+    if (kycBasicInfoSno && (po_channel || po_email || po_mobile)) {
+      try {
+        await this.kycRepository.savePoDelivery({
+          kyc_basic_info_sno: kycBasicInfoSno,
+          po_channel: po_channel ? String(po_channel).trim().toUpperCase() : null,
+          po_email: po_email ? String(po_email).trim() : null,
+          po_mobile: po_mobile ? String(po_mobile).replace(/[\s-]/g, "") : null,
+        });
+      } catch (error) {
+        console.error(`[kyc] PO delivery preference for KYC ${kycBasicInfoSno} was not saved:`, error.message);
+      }
     }
 
     return result;
@@ -211,8 +227,18 @@ class KYCServices {
         portalUrl: SUPPLIER_PORTAL_URL,
       });
 
+      // Also on WhatsApp when the supplier chose WhatsApp for what it receives (KYC "Receive Purchase Orders By", sql/194): the portal
+      // URL, the supplier code and the temporary password, to its PO mobile else its KYC mobile. Best-effort, never throws.
+      let whatsapp = {}; // only present when WhatsApp was attempted
+      const waTo = String(contact.po_mobile ?? "").trim() || String(contact.mobile_number ?? "").trim();
+      if (String(contact.po_channel ?? "").toUpperCase() === "WHATSAPP" && waTo) {
+        const wa = await sendSupplierLoginWhatsApp({ to: waTo, companyName: contact.company_name || "Supplier", suppCode: contact.supp_code, tempPassword, portalUrl: SUPPLIER_PORTAL_URL });
+        whatsapp = { whatsappSent: Boolean(wa.sent) };
+        if (!wa.sent) console.error(`Supplier invite: WhatsApp for KYC ${kyc_basic_info_sno} not sent: ${wa.reason}`);
+      }
+
       return {
-        loginCreated, emailSent: mailResult.sent, login_email: contact.email,
+        loginCreated, emailSent: mailResult.sent, ...whatsapp, login_email: contact.email,
         ...(mailResult.sent ? {} : { reason: `The login was created but the invite e-mail was not sent (${mailResult.reason ?? "mail service unavailable"}) - the supplier does not have the temporary password` }),
       };
     } catch (error) {

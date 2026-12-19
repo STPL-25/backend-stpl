@@ -1,6 +1,7 @@
 import CommonMasterServices from "../Services/CommonMasterServices.js";
 import { validateMasterCreate, validateMasterUpdate, canonicalMasterName } from "../validation/masterValidation.js";
 import { findCompanyConflicts } from "../validation/companyRules.js";
+import { AUTO_CODE_MASTERS, assignAutoCodes, runExclusive } from "../validation/autoCodes.js";
 
 // A company's GSTIN, name and prefix each identify one company. Checked against EVERY active company
 // (not just the caller's org scope), and - for an Excel import - against the earlier rows of the same file.
@@ -103,10 +104,23 @@ class CommonMasterControllers {
         }
       }
 
-      const data = await CommonMasterServices.createCommonMaster(
-        masterField,
-        req.body
-      );
+      // Code / prefix fields of these masters are never typed: the server generates them (see
+      // validation/autoCodes.js). Read-codes -> generate -> insert runs one request at a time per master,
+      // so two simultaneous saves cannot be handed the same code.
+      const autoCode = AUTO_CODE_MASTERS[masterField];
+      const createWithCodes = async () => {
+        if (autoCode) {
+          const existing = await CommonMasterServices.getExistingCodes(autoCode.table, autoCode.column);
+          const problem = assignAutoCodes(masterField, req.body, existing);
+          if (problem) return { problem };
+        }
+        return { data: await CommonMasterServices.createCommonMaster(masterField, req.body) };
+      };
+      const outcome = autoCode ? await runExclusive(masterField, createWithCodes) : await createWithCodes();
+      if (outcome.problem) {
+        return res.status(422).json({ success: false, error: outcome.problem });
+      }
+      const { data } = outcome;
 
       // A 201 must mean a row actually exists now. If the stored procedure
       // returned no recordset (e.g. it no-opped on a payload it didn't like

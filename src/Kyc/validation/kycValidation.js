@@ -35,6 +35,12 @@ export function validateKycCreate(data, files = []) {
     if (isBlank(data?.[field])) errors.push(field);
   });
 
+  // How the supplier wants to receive purchase orders (sql/194). All optional; blank = e-mail to the KYC e-mail.
+  const poChannel = String(data?.po_channel ?? "").trim().toUpperCase();
+  if (poChannel && !["EMAIL", "WHATSAPP", "SMS"].includes(poChannel)) errors.push("po_channel");
+  if (!isBlank(data?.po_email) && !/^[^\s@<>"']+@[^\s@<>"']+\.[^\s@<>"']{2,}$/.test(String(data.po_email).trim())) errors.push("po_email");
+  if (!isBlank(data?.po_mobile) && !/^\+?\d{10,15}$/.test(String(data.po_mobile).replace(/[\s-]/g, ""))) errors.push("po_mobile");
+
   const isGstAvail = data?.is_gst_avail === true || data?.is_gst_avail === "true";
   if (isGstAvail && isBlank(data?.gst_no)) errors.push("gst_no");
 

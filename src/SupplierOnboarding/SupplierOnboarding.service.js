@@ -1,6 +1,6 @@
 import SupplierOnboardingRepo from "./SupplierOnboarding.repository.js";
 import { sealOnboardingToken, openOnboardingToken, OnboardingTokenError } from "./onboardingToken.js";
-import { sendSupplierOnboardingEmail } from "../Utils/Notify/notifyClient.js";
+import { sendSupplierOnboardingEmail, sendSupplierOnboardingWhatsApp } from "../Utils/Notify/notifyClient.js";
 
 const repo = new SupplierOnboardingRepo();
 
@@ -44,13 +44,19 @@ export function maskRecipient(recipient) {
 }
 
 /**
- * How a link reaches the supplier, by channel. ONLY E-MAIL IS SET UP. To add SMS / WhatsApp later: add the sender here (it gets the
- * recipient, the finished link and what the message needs, returns { sent: boolean, reason?: string }), accept the channel in the
- * validators below and enable its button on the Send Link screen. Nothing else changes - the database already stores the channel.
+ * How a link reaches the supplier, by channel: E-MAIL and WHATSAPP (via notification-service). To add SMS later: add the sender here (it
+ * gets the recipient, the finished link and what the message needs, returns { sent: boolean, reason?: string }), accept the channel
+ * in the validators below and enable its button on the Send Link screen. Nothing else changes - the database already stores the channel.
  */
 const SENDERS = {
   EMAIL: ({ recipient, supplierName, companies, link, expiresAt, note }) =>
-    sendSupplierOnboardingEmail({ to: recipient, supplierName, companyNames: companies.map((c) => c.com_name), link, expiresAt, note }),
+    sendSupplierOnboardingEmail({
+      to: recipient, supplierName, companyNames: companies.map((c) => c.com_name), link, expiresAt, note,
+      // one company -> the E-mail Account master may pick that company's KYC account; several companies -> the account covering every company
+      scope: companies.length === 1 ? { com_sno: companies[0].com_sno } : undefined,
+    }),
+  WHATSAPP: ({ recipient, supplierName, companies, link, expiresAt }) =>
+    sendSupplierOnboardingWhatsApp({ to: recipient, supplierName, companyNames: companies.map((c) => c.com_name), link, expiresAt }),
 };
 const RECIPIENT_CHECKS = {
   EMAIL: (value) => {
@@ -58,11 +64,17 @@ const RECIPIENT_CHECKS = {
     if (v.length > 200 || !EMAIL_RE.test(v)) throw userError("Enter a valid e-mail address for the supplier.");
     return v;
   },
+  // Stored as the digits only (country code kept if typed); notification-service adds 91 to a bare 10-digit number.
+  WHATSAPP: (value) => {
+    const digits = String(value ?? "").replace(/\D/g, "");
+    if (digits.length < 10 || digits.length > 15) throw userError("Enter a valid WhatsApp mobile number for the supplier (10 digits, or with the country code).");
+    return digits;
+  },
 };
 
 function pickChannel(channel) {
   const c = String(channel ?? "EMAIL").trim().toUpperCase();
-  if (!SENDERS[c]) throw userError("SMS and WhatsApp are not set up yet. Send the link by e-mail, or copy it and send it yourself.");
+  if (!SENDERS[c]) throw userError("SMS is not set up yet. Send the link by e-mail or WhatsApp, or copy it and send it yourself.");
   return c;
 }
 
@@ -173,7 +185,7 @@ class SupplierOnboardingService {
       companies,
       link_url: url,
       sent: Boolean(result.sent),
-      ...(result.sent ? {} : { reason: `The link was created but the ${channel === "EMAIL" ? "e-mail" : "message"} was not sent (${result.reason ?? "service unavailable"}). Copy the link and send it yourself, or use Resend.` }),
+      ...(result.sent ? {} : { reason: `The link was created but the ${channel === "EMAIL" ? "e-mail" : channel === "WHATSAPP" ? "WhatsApp message" : "message"} was not sent (${result.reason ?? "service unavailable"}). Copy the link and send it yourself, or use Resend.` }),
     };
   }
 }

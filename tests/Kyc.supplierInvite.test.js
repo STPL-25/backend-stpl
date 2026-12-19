@@ -9,7 +9,8 @@ const repo = {
 };
 const sendSupplierInviteEmail = jest.fn();
 jest.unstable_mockModule("../src/Kyc/repository/Kyc.repository.js", () => ({ default: function KYCRepo() { return repo; } }));
-jest.unstable_mockModule("../src/Utils/Notify/notifyClient.js", () => ({ sendSupplierInviteEmail, createInAppNotification: jest.fn(), notifySupplier: jest.fn(), notifyDecision: jest.fn() }));
+const sendSupplierLoginWhatsApp = jest.fn();
+jest.unstable_mockModule("../src/Utils/Notify/notifyClient.js", () => ({ sendSupplierInviteEmail, sendSupplierLoginWhatsApp, createInAppNotification: jest.fn(), notifySupplier: jest.fn(), notifyDecision: jest.fn() }));
 
 const { default: KYCServices } = await import("../src/Kyc/services/Kyc.service.js");
 
@@ -18,6 +19,7 @@ const contact = { company_name: "KANINI TECHNOLOGY", email: "store@nachammal.com
 beforeEach(() => {
   Object.values(repo).forEach((f) => f.mockReset());
   sendSupplierInviteEmail.mockReset();
+  sendSupplierLoginWhatsApp.mockReset();
   jest.spyOn(console, "error").mockImplementation(() => {});
 });
 
@@ -32,6 +34,27 @@ describe("sendSupplierInvite", () => {
     expect(arg).toMatchObject({ kyc_basic_info_sno: 101, login_email: "store@nachammal.com", created_by: "ED001" });
     expect(arg.password_hash).toMatch(/^\$2[aby]\$/);
     expect(sendSupplierInviteEmail.mock.calls[0][0]).toMatchObject({ to: "store@nachammal.com", suppCode: "SCL2604" });
+  });
+
+  it("also sends the code, temporary password and portal URL on WhatsApp when the supplier chose WhatsApp", async () => {
+    repo.getSupplierContact.mockResolvedValue({ ...contact, po_channel: "WHATSAPP", mobile_number: "9876543210", po_mobile: null });
+    repo.createSupplierLogin.mockResolvedValue({});
+    sendSupplierInviteEmail.mockResolvedValue({ sent: true });
+    sendSupplierLoginWhatsApp.mockResolvedValue({ sent: true });
+    const r = await KYCServices.sendSupplierInvite(101, "ED001");
+    expect(r).toMatchObject({ loginCreated: true, emailSent: true, whatsappSent: true });
+    const wa = sendSupplierLoginWhatsApp.mock.calls[0][0];
+    expect(wa).toMatchObject({ to: "9876543210", suppCode: "SCL2604" });
+    expect(wa.tempPassword).toBe(sendSupplierInviteEmail.mock.calls[0][0].tempPassword);
+    expect(wa.portalUrl).toBeTruthy();
+  });
+
+  it("does not use WhatsApp for a supplier that did not choose it", async () => {
+    repo.getSupplierContact.mockResolvedValue({ ...contact, po_channel: "EMAIL", mobile_number: "9876543210" });
+    repo.createSupplierLogin.mockResolvedValue({});
+    sendSupplierInviteEmail.mockResolvedValue({ sent: true });
+    await KYCServices.sendSupplierInvite(101, "ED001");
+    expect(sendSupplierLoginWhatsApp).not.toHaveBeenCalled();
   });
 
   it("says no login was created when the database refuses it (and never throws)", async () => {

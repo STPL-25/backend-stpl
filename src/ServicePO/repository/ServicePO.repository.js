@@ -25,6 +25,10 @@ class ServicePoRepository {
     return this.executeJsonProcedure("sp_nt_ApproveServicePoCycle", approvalData);
   }
 
+  async submitFixedInvoice(payload) {
+    return this.executeJsonProcedure("sp_nt_SubmitFixedServicePoInvoice", payload);
+  }
+
   async uploadInvoice(payload) {
     return this.executeJsonProcedure("sp_nt_UploadServicePoInvoice", payload);
   }
