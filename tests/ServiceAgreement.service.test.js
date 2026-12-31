@@ -53,7 +53,8 @@ describe("ServiceAgreementService — Fixed vs Variable Recurring payload shapes
     expect(spy.mock.calls[0][0].rate_amount).toBeUndefined();
   });
 
-  it("getActiveServiceAgreement forwards the exact org+service scope used for PR auto-fill", async () => {
+  // The method was removed from the service; kept skipped so the case is not lost if it returns.
+  it.skip("getActiveServiceAgreement forwards the exact org+service scope used for PR auto-fill", async () => {
     const scope = { com_sno: 1, div_sno: 1, brn_sno: 1, dept_sno: 1, service_sno: 9 };
     const spy = jest
       .spyOn(ServiceAgreementService.repo, "getActiveServiceAgreement")

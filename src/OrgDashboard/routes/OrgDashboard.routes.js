@@ -9,5 +9,6 @@ const OrgDashboardRouter = express.Router();
 OrgDashboardRouter.get("/overview", OrgDashboardController.getOverview);
 // Business numbers for the "Business overview" tab - scoped to the caller's own org access (see the controller).
 OrgDashboardRouter.get("/business", attachHierarchyScope, OrgDashboardController.getBusinessOverview);
+OrgDashboardRouter.get("/next_month", attachHierarchyScope, OrgDashboardController.getNextMonthEstimate);
 
 export default OrgDashboardRouter;

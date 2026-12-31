@@ -1,6 +1,7 @@
 import express from "express";
 import CommonMasterControllers from "../Controllers/CommonMasterControllers.js";
 import { attachHierarchyScope } from "../../Middleware/hierarchyScope.js";
+import { PERMISSION, requireMaster } from "../../Middleware/requireScreen.js";
 // import basicAuth from "../../AuthMiddleware/BasicAuth.js";
 
 import CommonMasterServices from "../Services/CommonMasterServices.js";
@@ -53,8 +54,8 @@ commonMasterRouter.post("/searchHsnOptions", CommonMasterControllers.searchHsnOp
 // (CompanyMaster/DivisionMaster/BranchMaster/DeptMaster/WarehouseLocationMaster).
 commonMasterRouter.get("/:masterField", attachHierarchyScope, CommonMasterControllers.getAllMasterData);
 commonMasterRouter.get("/:masterField/:id", CommonMasterControllers.getMasterDataById);
-commonMasterRouter.post("/:masterField", attachHierarchyScope, scopePaymentBankWrites, CommonMasterControllers.createMasterData);
-commonMasterRouter.put("/:masterField/:id", attachHierarchyScope, scopePaymentBankWrites, CommonMasterControllers.updateMasterData);
-commonMasterRouter.delete("/:masterField/:id", attachHierarchyScope, scopePaymentBankWrites, CommonMasterControllers.deleteMasterData);
+commonMasterRouter.post("/:masterField", requireMaster(PERMISSION.CREATE), attachHierarchyScope, scopePaymentBankWrites, CommonMasterControllers.createMasterData);
+commonMasterRouter.put("/:masterField/:id", requireMaster(PERMISSION.EDIT), attachHierarchyScope, scopePaymentBankWrites, CommonMasterControllers.updateMasterData);
+commonMasterRouter.delete("/:masterField/:id", requireMaster(PERMISSION.DELETE), attachHierarchyScope, scopePaymentBankWrites, CommonMasterControllers.deleteMasterData);
 
 export default commonMasterRouter;

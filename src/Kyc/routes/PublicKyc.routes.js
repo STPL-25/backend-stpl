@@ -2,6 +2,7 @@ import express from "express";
 import KycController from "../controllers/Kyc.controller.js";
 import { upload } from "../../Utils/ImagesUpload/ImgUpload.js";
 import VerifyController from "../../KycVerification/KycVerification.controller.js";
+import PublicSetAccessRouter from "../../SetAccess/SetAccess.routes.js";
 import PublicKycResubmitRouter from "../../KycResubmit/KycResubmit.routes.js";
 import { PublicOnboardingRouter } from "../../SupplierOnboarding/SupplierOnboarding.routes.js";
 
@@ -40,5 +41,7 @@ PublicKycRouter.post("/create_kyc_records", upload.any(), (req, res, next) => { 
 PublicKycRouter.use("/onboarding", PublicOnboardingRouter);
 // A supplier whose KYC was rejected corrects it through the private link we e-mail (sql/155) - /api/public_kyc/resubmit/*
 PublicKycRouter.use("/resubmit", PublicKycResubmitRouter);
+// A new supplier / non-staff user sets up its access through the private link sent on WhatsApp - /api/public_kyc/set_access/*
+PublicKycRouter.use("/set_access", PublicSetAccessRouter);
 
 export default PublicKycRouter;

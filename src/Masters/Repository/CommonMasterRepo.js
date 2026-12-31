@@ -2,7 +2,7 @@
 import mssql from "mssql";
 import { initializeDatabase } from "../../Dbconnections/Dbconnections.js";
 import { searchProductOptions as filterProductOptions } from "../productSearch.js";
-import { normalizeHsnSearchParams, hsnRowsToResult } from "../hsnSearch.js";
+import { normalizeHsnSearchParams, hsnRowsToResult, buildHsnIndex, searchHsnIndex } from "../hsnSearch.js";
 let mssqlPool = await initializeDatabase();
 
 // The active product list in option shape, kept briefly in memory so a keyword search (one request per
@@ -17,6 +17,13 @@ const invalidateProductOptionsCache = () => { productOptionsCache = { at: 0, opt
 const SERVICE_OPTIONS_TTL_MS = 30_000;
 let serviceOptionsCache = { at: 0, options: null };
 const invalidateServiceOptionsCache = () => { serviceOptionsCache = { at: 0, options: null }; };
+
+// The HSN master (~21.7 thousand rows, rarely changed) kept in memory, so neither the picker's search nor the master
+// list costs a database query per request. Dropped whenever an HSN is created, edited or deleted through the masters
+// API; the TTL is only a backstop for changes made directly in the database.
+const HSN_CACHE_TTL_MS = 5 * 60_000;
+let hsnCache = { at: 0, data: null, loading: null };
+const invalidateHsnCache = () => { hsnCache = { at: 0, data: null, loading: null }; };
 
 class CommonMasterRepo {
     constructor() {
@@ -71,7 +78,9 @@ class CommonMasterRepo {
             "BankFileFormatColumnMaster": "sp_nt_GetBankFileFormatColumnRecords",
             "AccountLedgerMaster": "sp_nt_GetAccountLedgerOptions",
             // Goods HSN codes + GST rate (sql/168). The Product form does not load this list: it searches it (searchHsnOptions).
-            "HsnMaster": "sp_nt_GetHsnRecords"
+            "HsnMaster": "sp_nt_GetHsnRecords",
+            // The company's own vehicles (sql/200).
+            "VehicleMaster": "sp_nt_GetVehicleRecords"
         };
 
         this.createProcedureMap = {
@@ -107,7 +116,8 @@ class CommonMasterRepo {
             "PaymentBankMaster": "sp_nt_CreatePaymentBankRecords",
             "BankFileFormatMaster": "sp_nt_CreateBankFileFormatRecords",
             "BankFileFormatColumnMaster": "sp_nt_CreateBankFileFormatColumnRecords",
-            "HsnMaster": "sp_nt_CreateHsnRecords"
+            "HsnMaster": "sp_nt_CreateHsnRecords",
+            "VehicleMaster": "sp_nt_CreateVehicleRecords"
         };
 
         // lowercase keys: updateCommonMaster/deleteCommonMaster look up with
@@ -146,6 +156,7 @@ class CommonMasterRepo {
             'bankfileformatmaster': 'sp_nt_UpdateBankFileFormatRecords',
             'bankfileformatcolumnmaster': 'sp_nt_UpdateBankFileFormatColumnRecords',
             'hsnmaster': 'sp_nt_UpdateHsnRecords',
+            'vehiclemaster': 'sp_nt_UpdateVehicleRecords',
         };
 
         this.deleteProcedureMap = {
@@ -180,6 +191,7 @@ class CommonMasterRepo {
             'bankfileformatmaster': 'sp_nt_DeleteBankFileFormatRecords',
             'bankfileformatcolumnmaster': 'sp_nt_DeleteBankFileFormatColumnRecords',
             'hsnmaster': 'sp_nt_DeleteHsnRecords',
+            'vehiclemaster': 'sp_nt_DeleteVehicleRecords',
         };
         this.fieldMappings = {
         'CompanyMaster': { label: 'com_name', value: 'com_sno' },
@@ -233,6 +245,7 @@ class CommonMasterRepo {
         'PaymentBankMaster': { label: 'profile_name', value: 'payment_bank_sno', extra: ['com_sno', 'div_sno', 'brn_sno', 'bank_name', 'file_code', 'is_default'] },
         // value = format_sno: the Payment Bank master stores the number (sql/149).
         'BankFileFormatMaster': { label: 'format_name', value: 'format_sno', extra: ['delimiter', 'has_header', 'line_ending', 'quote_text'] },
+        'VehicleMaster': { label: 'registration_number', value: 'vehicle_sno', extra: ['vehicle_type', 'fuel_type', 'model_name', 'brn_sno'] },
     };
 
     }
@@ -264,6 +277,7 @@ class CommonMasterRepo {
             const parameters = CommonMasterRepo.ORG_SCOPED_MASTER_FIELDS.has(field)
                 ? { hierarchy: hierarchyJson ?? [] }
                 : undefined;
+            if (field === 'HsnMaster') return (await this.#getHsnData()).rows;
             const result = await this.executeStoredProcedure(storedProcedure, parameters);
             return result;
         } catch (error) {
@@ -298,6 +312,7 @@ class CommonMasterRepo {
             const result = await this.executeStoredProcedure(storedProcedure, data);
             if (String(masterField).toLowerCase() === 'productmaster') invalidateProductOptionsCache();
             if (String(masterField).toLowerCase() === 'servicemaster') invalidateServiceOptionsCache();
+            if (String(masterField).toLowerCase() === 'hsnmaster') invalidateHsnCache();
             console.log(result)
             return result;
         } catch (error) {
@@ -317,6 +332,7 @@ class CommonMasterRepo {
             const result = await this.executeStoredProcedure(storedProcedure, { id, ...data });
             if (String(masterField).toLowerCase() === 'productmaster') invalidateProductOptionsCache();
             if (String(masterField).toLowerCase() === 'servicemaster') invalidateServiceOptionsCache();
+            if (String(masterField).toLowerCase() === 'hsnmaster') invalidateHsnCache();
             return result;
         } catch (error) {
             throw new Error(`Error updating ${masterField}: ${error.message}`);
@@ -334,6 +350,7 @@ class CommonMasterRepo {
             const result = await this.executeStoredProcedure(storedProcedure, { id });
             if (masterField.toLowerCase() === 'productmaster') invalidateProductOptionsCache();
             if (masterField.toLowerCase() === 'servicemaster') invalidateServiceOptionsCache();
+            if (masterField.toLowerCase() === 'hsnmaster') invalidateHsnCache();
             return result;
         } catch (error) {
             throw new Error(`Error deleting ${masterField}: ${error.message}`);
@@ -444,12 +461,33 @@ async searchProductOptions({ q, limit, ids, includeServices } = {}) {
     }
 }
 
+// { rows, index } of the active HSN master, cached for HSN_CACHE_TTL_MS. Concurrent callers share one load.
+async #getHsnData() {
+    const c = hsnCache;
+    if (c.data && Date.now() - c.at < HSN_CACHE_TTL_MS) return c.data;
+    if (c.loading) return c.loading;
+    const loading = (async () => {
+        const rows = await this.executeStoredProcedure(this.storedProcedureMap['HsnMaster']);
+        return { rows, index: buildHsnIndex(rows) };
+    })();
+    c.loading = loading;
+    try {
+        const data = await loading;
+        // Only store the result if no HSN was created/edited/deleted while we were reading.
+        if (hsnCache === c) hsnCache = { at: Date.now(), data, loading: null };
+        return data;
+    } finally {
+        if (hsnCache === c) c.loading = null;
+    }
+}
+
 // Keyword search for the Product form's HSN picker: returns { items, total } with at most `limit` options
-// ({ label, value: hsn_code, hsn_code, hsn_description, gst_rate, rate_basis }). The matching is done in
-// sp_nt_SearchHsnOptions (sql/168) - the table has ~21.7 thousand rows, far too many to ship to the browser.
+// ({ label, value: hsn_code, hsn_code, hsn_description, gst_rate, rate_basis }). The matching is done here on the
+// cached master (see ../hsnSearch.js) - the table has ~21.7 thousand rows, far too many to ship to the browser.
 async searchHsnOptions({ q, limit } = {}) {
     try {
-        const rows = await this.executeStoredProcedure('sp_nt_SearchHsnOptions', normalizeHsnSearchParams({ q, limit }));
+        const { index } = await this.#getHsnData();
+        const rows = searchHsnIndex(index, normalizeHsnSearchParams({ q, limit }));
         return hsnRowsToResult(rows);
     } catch (error) {
         throw new Error(`Error searching HSN codes: ${error.message}`);

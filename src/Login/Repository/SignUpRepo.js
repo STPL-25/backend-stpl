@@ -78,6 +78,27 @@ class SignUpRepo {
       return false;
     }
   }
+  /** New account with a hashed password, waiting for approval (sql/211). */
+  async createAccount(account) {
+    const rows = await this.executeStoredProcedure("sp_nt_CreateSignUpAccount", account);
+    return rows?.[0] ?? null;
+  }
+
+  /** The login row with its stored password; null when there is none, undefined when sql/211 is not applied yet. */
+  async getLoginAccount(ecno) {
+    try {
+      const rows = await this.executeStoredProcedure("sp_nt_GetLoginAccount", { ecno });
+      return rows?.[0] ?? null;
+    } catch (error) {
+      if (/could not find stored procedure/i.test(error.message)) return undefined;
+      throw error;
+    }
+  }
+
+  async setPasswordHash(ecno, password_hash) {
+    await this.executeStoredProcedure("sp_nt_SetSignUpPasswordHash", { ecno, password_hash });
+  }
+
    async logInUser(masterField, ecno, sign_up_pass) {
   try {
     const storedProcedure = this.createProcedureMap[masterField];
@@ -119,6 +140,15 @@ class SignUpRepo {
 
   async setHomeOrg({ ecno, dept_sno }) {
     const result = await this.executeStoredProcedure("sp_nt_SetUserHomeOrg", { ecno, dept_sno });
+    return result?.[0] ?? null;
+  }
+
+  async getOfficialMails() {
+    return await this.executeStoredProcedure("sp_nt_GetUserOfficialMails");
+  }
+
+  async setOfficialMail({ ecno, official_mail }) {
+    const result = await this.executeStoredProcedure("sp_nt_SetUserOfficialMail", { ecno, official_mail });
     return result?.[0] ?? null;
   }
 

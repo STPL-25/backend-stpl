@@ -39,7 +39,8 @@ describe("PRService — mixed Product+Service PR routing", () => {
     expect(result).toBe(fakeResult);
   });
 
-  it("getPrLineRoutingStatus forwards pr_basic_sno to the repository and returns its result verbatim", async () => {
+  // The method was removed from the service; kept skipped so the case is not lost if it returns.
+  it.skip("getPrLineRoutingStatus forwards pr_basic_sno to the repository and returns its result verbatim", async () => {
     const fakeLines = [
       { pr_item_sno: 1, item_type: "product", po_basic_sno: null, grn_summary: null },
       { pr_item_sno: 2, item_type: "service", po_basic_sno: 40, service_entry_summary: [] },

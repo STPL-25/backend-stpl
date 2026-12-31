@@ -53,7 +53,7 @@ PurchaseTeamRouter.post("/updateItemQuantity", PurchaseTeamController.updateItem
 
 // PO Confirmation (Step 1 — billing org, required date, item qty split)
 PurchaseTeamRouter.post("/savePOConfirmation", PurchaseTeamController.savePOConfirmation);
-PurchaseTeamRouter.get("/getPOConfirmation/:prBasicSno", cacheMiddleware((req) => `pt:po_confirm:${req.params.prBasicSno}`, 120), PurchaseTeamController.getPOConfirmation);
+PurchaseTeamRouter.get("/getPOConfirmation/:prBasicSno", PurchaseTeamController.getPOConfirmation);
 
 // Split groups
 PurchaseTeamRouter.post("/saveSplitGroup", PurchaseTeamController.saveSplitGroup);

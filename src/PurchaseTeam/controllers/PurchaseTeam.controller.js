@@ -354,7 +354,7 @@ class PurchaseTeamController {
       const { prBasicSno } = req.params;
       if (!prBasicSno) return res.status(400).json({ success: false, error: "pr_basic_sno required" });
 
-      const data = await PurchaseTeamService.getPOConfirmation(Number(prBasicSno));
+      const data = await PurchaseTeamService.getPOConfirmation(Number(prBasicSno), req.query.pr_no || null);
       res.json({ success: true, data });
     } catch (error) {
       res.status(500).json({ success: false, error: error.message });

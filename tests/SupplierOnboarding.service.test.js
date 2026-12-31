@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 // SupplierOnboarding.service.js - making, sending, opening and managing onboarding links (sql/164). The stored procedures hold the
 // database rules (checked in rolled-back transactions by sql/_verify_164.mjs); these tests pin what the service decides around them.
 import { describe, it, expect, jest, beforeEach } from "@jest/globals";
@@ -15,7 +16,7 @@ const GARSONS = { com_sno: 2, com_name: "GARSONS (P) LTD" };
 const SPACE = { com_sno: 1, com_name: "SPACE TEXTILES PRIVATE LIMITED" };
 const EXPIRES = new Date(Date.now() + 7 * 864e5).toISOString();
 const linkRow = (extra = {}) => ({ link_sno: 11, channel: "EMAIL", recipient: "buyer@acme.example", supplier_name: "Acme", expires_at: EXPIRES, created_by: "KTM1148", state: "ACTIVE", ...extra });
-const tokenOf = (url) => decodeURIComponent(url.split("#t=")[1]);
+const tokenOf = (url) => decodeURIComponent(url.split("/s#")[1]);
 
 beforeEach(() => {
   Object.values(repo).forEach((f) => f.mockReset());
@@ -30,8 +31,8 @@ beforeEach(() => {
 });
 
 describe("the link address", () => {
-  it("is /supplier_onboarding with the token after #, so the token never reaches a server log or a Referer", () => {
-    expect(onboardingLink("TOK")).toBe("https://uat.example.net/supplier_onboarding#t=TOK");
+  it("is the short /s with the token after #, so the token never reaches a server log or a Referer", () => {
+    expect(onboardingLink("TOK")).toBe("https://uat.example.net/s#TOK");
   });
   it("can be pointed at its own origin", () => {
     process.env.SUPPLIER_ONBOARDING_BASE_URL = "https://onboard.example.com/";
@@ -58,12 +59,12 @@ describe("createAndSend", () => {
     }));
   });
 
-  it("makes a token that opens to the link number and the companies - the encrypted part of the address", async () => {
+  it("makes a short token that opens to the link number", async () => {
     const out = await Service.createAndSend(input());
-    expect(out.link_url).toMatch(/^https:\/\/uat\.example\.net\/supplier_onboarding#t=[A-Za-z0-9_-]+$/);
+    expect(out.link_url).toMatch(/^https:\/\/uat\.example\.net\/s#[A-Za-z0-9_-]{22}$/);
     const opened = openOnboardingToken(tokenOf(out.link_url));
     expect(opened.linkSno).toBe(11);
-    expect(opened.companies).toEqual([2]);
+    expect(opened.companies).toBeUndefined(); // the short token carries no companies: the database row does
     expect(out.link_url).not.toMatch(/GARSONS|com_sno/i);
   });
 
@@ -81,7 +82,7 @@ describe("createAndSend", () => {
     sendSupplierOnboardingEmail.mockResolvedValue({ sent: false, reason: "smtp down" });
     const out = await Service.createAndSend(input());
     expect(out.sent).toBe(false);
-    expect(out.link_url).toContain("#t=");
+    expect(out.link_url).toContain("/s#");
     expect(out.reason).toMatch(/not sent \(smtp down\).*copy the link/i);
     expect(repo.markSent).toHaveBeenCalledWith(11, false, "smtp down");
   });
@@ -182,11 +183,21 @@ describe("open (the supplier's page)", () => {
     expect(repo.open).toHaveBeenCalledTimes(1); // the tampered one never reached the database
   });
 
-  it("refuses when the row's companies no longer match the token's (the link was changed after it was sent)", async () => {
+  // an old long token, as sent before the short format
+  const oldToken = (companies) => {
+    const key = Buffer.from(crypto.hkdfSync("sha256", process.env.SUPPLIER_ONBOARDING_LINK_SECRET, "supplier-onboarding-link", "aes-256-gcm key v1", 32));
+    const iv = crypto.randomBytes(12);
+    const c = crypto.createCipheriv("aes-256-gcm", key, iv, { authTagLength: 16 });
+    c.setAAD(Buffer.from("supplier-onboarding-link/v1"));
+    const body = Buffer.concat([c.update(JSON.stringify({ v: 1, l: 11, c: companies, x: 1893456000 })), c.final()]);
+    return Buffer.concat([iv, c.getAuthTag(), body]).toString("base64url");
+  };
+
+  it("refuses an old token when the row's companies no longer match it (the link was changed after it was sent)", async () => {
     repo.open.mockResolvedValue({ link: linkRow(), companies: [GARSONS, SPACE] });
-    await expect(Service.open(seal(11, [2]))).rejects.toMatchObject({ status: 410, message: expect.stringMatching(NOT_VALID) });
+    await expect(Service.open(oldToken([2]))).rejects.toMatchObject({ status: 410, message: expect.stringMatching(NOT_VALID) });
     repo.open.mockResolvedValue({ link: linkRow(), companies: [SPACE] });
-    await expect(Service.open(seal(11, [2]))).rejects.toMatchObject({ status: 410 });
+    await expect(Service.open(oldToken([2]))).rejects.toMatchObject({ status: 410 });
   });
 
   it("a missing server secret is a server fault, never an 'invalid link'", async () => {
@@ -226,7 +237,7 @@ describe("resend / revoke / list", () => {
   it("the sender may resend: a new token for the same link, a fresh expiry, mailed again", async () => {
     const out = await Service.resend({ linkSno: 11, validDays: 5, ecno: "KTM1148", hierarchy: [] });
     expect(repo.renew).toHaveBeenCalledWith(11, 5);
-    expect(openOnboardingToken(tokenOf(out.link_url))).toMatchObject({ linkSno: 11, companies: [2] });
+    expect(openOnboardingToken(tokenOf(out.link_url))).toEqual({ linkSno: 11 });
     expect(sendSupplierOnboardingEmail).toHaveBeenCalledWith(expect.objectContaining({ to: "buyer@acme.example" }));
     expect(out.sent).toBe(true);
   });

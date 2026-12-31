@@ -76,6 +76,8 @@ const REQUIRED_FIELDS = {
   BankFileFormatColumnMaster: ["format_sno", "position", "source_field"],
   // The digits-only / 2-8 length / unique / 0-100 rate rules are enforced in sp_nt_CreateHsnRecords (sql/168).
   HsnMaster: ["hsn_code", "hsn_description"],
+  // Everything else on a vehicle is optional; the stored procedures check the pick-lists, dates and numbers (sql/200).
+  VehicleMaster: ["registration_number"],
 };
 
 // Fields that are only mandatory conditionally on another field's value.

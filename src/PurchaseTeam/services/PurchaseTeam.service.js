@@ -8,6 +8,8 @@ import { poWorkflowMissingMessage } from "../poWorkflowMessage.js";
 const SUPPLIER_PORTAL_URL =
   process.env.SUPPLIER_PORTAL_URL || "http://localhost:5173/supplier";
 
+import { signFileUrl } from "../../Utils/ImagesUpload/fileAccess.js";
+
 const PO_PDF_SUBDIRECTORY = "NON_TRADE_DATAS/PO_DATAS";
 
 // "2026-11-14" -> "14 Nov 2026"; anything unparseable is shown as given rather than as "Invalid Date".
@@ -132,7 +134,7 @@ class PurchaseTeamService {
           termsConditions: terms_conditions, deliveryAddress: delivery_address, portalUrl: SUPPLIER_PORTAL_URL, pdfBuffer, pdfFilename,
           scope: { po_basic_sno }, // the E-mail Account master picks the sender account from the PO's company / department
         },
-        whatsapp: { companyName, poNo: po_no, poDate: po_date, requiredDate: required_date, totalAmount: totalAmount.toFixed(2), portalUrl: SUPPLIER_PORTAL_URL, pdfUrl: po_pdf_url, pdfFilename },
+        whatsapp: { companyName, poNo: po_no, poDate: po_date, requiredDate: required_date, totalAmount: totalAmount.toFixed(2), portalUrl: SUPPLIER_PORTAL_URL, pdfUrl: signFileUrl(po_pdf_url), pdfFilename },
       });
       if (!result.sent) console.error(`PO ${po_no}: not delivered by ${result.channel}: ${result.reason}`);
 
@@ -210,8 +212,8 @@ class PurchaseTeamService {
     return this.repo.savePOConfirmation(confirmationData);
   }
 
-  static async getPOConfirmation(prBasicSno) {
-    return this.repo.getPOConfirmation(prBasicSno);
+  static async getPOConfirmation(prBasicSno, prNo) {
+    return this.repo.getPOConfirmation(prBasicSno, prNo);
   }
 
   static async saveSplitGroup(splitData) {

@@ -34,7 +34,7 @@ export function onboardingBaseUrl() {
 }
 
 /** The token goes after # so it is never sent to a server, never written to an access log and never leaves in a Referer. */
-export const onboardingLink = (token) => `${onboardingBaseUrl()}/supplier_onboarding#t=${token}`;
+export const onboardingLink = (token) => `${onboardingBaseUrl()}/s#${token}`;
 
 /** "supplier@acme.com" -> "su*****@acme.com": enough for the supplier to recognise the invitation, not enough to harvest it. */
 export function maskRecipient(recipient) {
@@ -52,8 +52,7 @@ const SENDERS = {
   EMAIL: ({ recipient, supplierName, companies, link, expiresAt, note }) =>
     sendSupplierOnboardingEmail({
       to: recipient, supplierName, companyNames: companies.map((c) => c.com_name), link, expiresAt, note,
-      // one company -> the E-mail Account master may pick that company's KYC account; several companies -> the account covering every company
-      scope: companies.length === 1 ? { com_sno: companies[0].com_sno } : undefined,
+      scope: { com_sno: companies[0]?.com_sno }, // E-mail Account master; several companies -> the first one's KYC account
     }),
   WHATSAPP: ({ recipient, supplierName, companies, link, expiresAt }) =>
     sendSupplierOnboardingWhatsApp({ to: recipient, supplierName, companyNames: companies.map((c) => c.com_name), link, expiresAt }),
@@ -149,8 +148,8 @@ class SupplierOnboardingService {
     const { link, companies } = await repo.open(opened.linkSno, markOpened);
     if (!link) throw userError(NOT_VALID, 410);
     if (link.state !== "ACTIVE") throw userError(STATE_MESSAGE[link.state] ?? NOT_VALID, 410);
-    // the token and the row must agree on the companies: if someone changed the row, the old links stop working
-    const same = companies.length === opened.companies.length && companies.every((c) => opened.companies.includes(c.com_sno));
+    // old long tokens also carry the companies and must agree with the row; short ones take them from the row only
+    const same = !opened.companies || (companies.length === opened.companies.length && companies.every((c) => opened.companies.includes(c.com_sno)));
     if (!same) throw userError(NOT_VALID, 410);
     return { link, companies };
   }
@@ -163,7 +162,7 @@ class SupplierOnboardingService {
   }
 
   static async #deliver({ link, companies, channel }) {
-    const token = sealOnboardingToken({ linkSno: link.link_sno, companies: companies.map((c) => c.com_sno), expiresAt: link.expires_at });
+    const token = sealOnboardingToken({ linkSno: link.link_sno });
     const url = onboardingLink(token);
 
     let result;

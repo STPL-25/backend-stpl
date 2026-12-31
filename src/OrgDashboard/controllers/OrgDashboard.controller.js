@@ -32,6 +32,17 @@ class OrgDashboardController {
       res.status(500).json({ success: false, error: error.message });
     }
   }
+  // GET /api/org_dashboard/next_month - approximate expense of next month, scoped like /business.
+  static async getNextMonthEstimate(req, res) {
+    try {
+      if (!req.user_ecno) return res.status(401).json({ success: false, error: "Not signed in" });
+      res.set("Cache-Control", "no-store");
+      const data = await repo.getNextMonthEstimate(req.hierarchyJson);
+      res.json({ success: true, data });
+    } catch (error) {
+      res.status(500).json({ success: false, error: error.message });
+    }
+  }
 }
 
 export default OrgDashboardController;

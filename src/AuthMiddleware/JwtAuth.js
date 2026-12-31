@@ -1,4 +1,5 @@
 import jwt from "jsonwebtoken";
+import { userLimiter } from "../Middleware/rateLimiter.js";
 import { configDotenv } from "dotenv";
 configDotenv();
 
@@ -7,9 +8,6 @@ const JWT_SECRET = process.env.JWT_SECRET;
 // Dev bypass: only active when NODE_ENV !== 'production' AND DEV_BYPASS_TOKEN is set
 const DEV_BYPASS_TOKEN = process.env.DEV_BYPASS_TOKEN;
 const DEV_BYPASS_ECNO = process.env.DEV_BYPASS_ECNO || "DEV001";
-
-// Session ID rotates every 1 hour
-const SESSION_ROTATION_INTERVAL = 60 * 60 * 1000; // 1 hour in ms
 
 // Auto-logout after 2 hours of inactivity (matches frontend useInactivityLogout)
 const INACTIVITY_TIMEOUT = parseInt(process.env.INACTIVITY_TIMEOUT_MS) || 2 * 60 * 60 * 1000;
@@ -29,7 +27,6 @@ function getUserFromPayload(payload) {
 }
 
 function getEcnoFromUser(user) {
-  console.log("User object from JWT payload:", user);
   const normalizedUser = Array.isArray(user) ? user[0] : user;
   // Non-staff sessions have no ecno — their login_id is the equivalent
   // identity everywhere req.user_ecno is used as "the current actor"
@@ -43,7 +40,7 @@ function getEcnoFromUser(user) {
  * - Reads JWT from server-side session (req.session.jwt). Client never holds the JWT.
  * - In non-production only, also accepts Authorization: Bearer <jwt> for Postman/backend testing.
  * - Checks inactivity: destroys session if no activity within INACTIVITY_TIMEOUT.
- * - Rotates session ID every SESSION_ROTATION_INTERVAL to prevent session fixation.
+ *   A "Keep me signed in" session is exempt (see rememberMe.js).
  * - Updates lastActivity on every successful authenticated request.
  */
 function wrapDevResponse(req, res) {
@@ -79,7 +76,7 @@ const verifyJWT = async (req, res, next) => {
       req.user = { ecno: DEV_BYPASS_ECNO, name: "Dev User", role: "dev" };
       req.user_ecno = DEV_BYPASS_ECNO;
       wrapDevResponse(req, res);
-      return next();
+      return userLimiter(req, res, next);
     }
   }
   const sessionJwt = req.session?.jwt;
@@ -93,7 +90,7 @@ const verifyJWT = async (req, res, next) => {
   const now = Date.now();
 
   // --- Inactivity check ---
-  const lastActivity = isSessionAuth ? req.session.lastActivity || 0 : 0;
+  const lastActivity = isSessionAuth && !req.session.remember ? req.session.lastActivity || 0 : 0;
   if (lastActivity && now - lastActivity > INACTIVITY_TIMEOUT) {
     req.session.destroy(() => {});
     return res.status(401).json({
@@ -108,32 +105,13 @@ const verifyJWT = async (req, res, next) => {
     req.user = getUserFromPayload(payload);
     req.user_ecno = getEcnoFromUser(req.user);
 
-    // --- Session ID rotation every 1 hour ---
-    const sessionAge = isSessionAuth ? now - (req.session.createdAt || now) : 0;
-    if (isSessionAuth && sessionAge >= SESSION_ROTATION_INTERVAL) {
-      const savedJwt = req.session.jwt;
-      const savedCreatedAt = req.session.createdAt;
-
-      // regenerate() creates a new session ID and copies nothing — we re-populate manually
-      await new Promise((resolve, reject) => {
-        req.session.regenerate((err) => (err ? reject(err) : resolve()));
-      });
-
-      req.session.jwt = savedJwt;
-      req.session.createdAt = savedCreatedAt; // keep original creation time for audit
-      req.session.lastActivity = now;
-      req.session.rotatedAt = now; // track when rotation happened
-
-      await new Promise((resolve, reject) => {
-        req.session.save((err) => (err ? reject(err) : resolve()));
-      });
-    } else if (isSessionAuth) {
+    if (isSessionAuth) {
       // Update last activity timestamp (fire-and-forget — don't block the request)
       req.session.lastActivity = now;
       req.session.save(() => {});
     }
 
-    next();
+    return userLimiter(req, res, next);
   } catch (error) {
     if (isSessionAuth) req.session.destroy(() => {});
     if (error.name === "TokenExpiredError") {

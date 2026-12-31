@@ -7,14 +7,16 @@ const KYCServices = {
   getKycChangeApprovals: jest.fn(),
   actKycChange: jest.fn(),
   approveKyc: jest.fn(),
+  sendKycChangeWhatsApp: jest.fn(async () => ({ sent: true })),
 };
 const createInAppNotification = jest.fn(async () => ({ sent: true }));
 const notifySupplier = jest.fn(async () => ({ sent: true }));
 const notifyDecision = jest.fn(async () => ({ sent: true }));
 const invalidateCache = jest.fn(async () => {});
+const sendWhatsAppTemplate = jest.fn(async () => ({ sent: true }));
 
 jest.unstable_mockModule("../src/Kyc/services/Kyc.service.js", () => ({ default: KYCServices }));
-jest.unstable_mockModule("../src/Utils/Notify/notifyClient.js", () => ({ createInAppNotification, notifySupplier, notifyDecision }));
+jest.unstable_mockModule("../src/Utils/Notify/notifyClient.js", () => ({ createInAppNotification, notifySupplier, notifyDecision, sendWhatsAppTemplate }));
 jest.unstable_mockModule("../src/Middleware/redisCache.js", () => ({ invalidateCache, cacheMiddleware: () => (_r, _s, n) => n() }));
 jest.unstable_mockModule("../src/Middleware/payloadCrypto.js", () => ({ decryptFormPayload: (x) => x }));
 jest.unstable_mockModule("../src/Utils/ImagesUpload/ImgUpload.js", () => ({ ftpUploader: {}, upload: {} }));

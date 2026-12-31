@@ -1,3 +1,4 @@
+import { PERMISSION, requireMaster } from "../../Middleware/requireScreen.js";
 import express from "express";
 import ProductStockLevelController from "../controllers/ProductStockLevel.controller.js";
 
@@ -17,8 +18,8 @@ ProductStockLevelRouter.use(requireStaffOnly);
 
 ProductStockLevelRouter.get("/getProductStockLevels",     ProductStockLevelController.getAll);
 ProductStockLevelRouter.get("/getApplicableStockLevel",   ProductStockLevelController.getApplicable);
-ProductStockLevelRouter.post("/createProductStockLevel",  ProductStockLevelController.create);
-ProductStockLevelRouter.put("/updateProductStockLevel",   ProductStockLevelController.update);
-ProductStockLevelRouter.delete("/deleteProductStockLevel", ProductStockLevelController.delete);
+ProductStockLevelRouter.post("/createProductStockLevel", requireMaster(PERMISSION.CREATE, "ProductStockLevelMaster"),  ProductStockLevelController.create);
+ProductStockLevelRouter.put("/updateProductStockLevel", requireMaster(PERMISSION.EDIT, "ProductStockLevelMaster"),   ProductStockLevelController.update);
+ProductStockLevelRouter.delete("/deleteProductStockLevel", requireMaster(PERMISSION.DELETE, "ProductStockLevelMaster"), ProductStockLevelController.delete);
 
 export default ProductStockLevelRouter;

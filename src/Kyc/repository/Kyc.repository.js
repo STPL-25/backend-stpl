@@ -316,6 +316,19 @@ class KYCRepo {
     }
   }
 
+  // The approved supplier's accounting ledger under Sundry Creditors (sql/203). Idempotent.
+  async createSupplierLedger(kyc_basic_info_sno, created_by) {
+    try {
+      const request = mssqlPool.request();
+      request.input('kyc_basic_info_sno', mssql.Int, kyc_basic_info_sno);
+      request.input('created_by', mssql.VarChar(30), created_by);
+      const result = await request.execute("sp_nt_CreateSupplierLedger");
+      return result.recordset[0];
+    } catch (error) {
+      throw new Error(`Database error: ${error.message}`);
+    }
+  }
+
   async createSupplierLogin({ kyc_basic_info_sno, login_email, password_hash, created_by }) {
     try {
       const request = mssqlPool.request();

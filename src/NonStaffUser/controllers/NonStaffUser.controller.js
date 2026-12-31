@@ -1,5 +1,5 @@
 import NonStaffUserService from "../services/NonStaffUser.service.js";
-import { createJWTToken } from "../../AuthMiddleware/TokenAuth.js";
+import { startSession } from "../../AuthMiddleware/rememberMe.js";
 
 class NonStaffUserController {
   // Staff-only (verifyJWT) — creates a non-staff login and emails the temp password
@@ -35,16 +35,10 @@ class NonStaffUserController {
   // Dashboard, not a separate portal.
   static async login(req, res) {
     try {
-      const { login_id, password } = req.body ?? {};
+      const { login_id, password, remember_me } = req.body ?? {};
       const { nonstaff } = await NonStaffUserService.login({ login_id, password });
 
-      const jwtToken = createJWTToken(nonstaff);
-      req.session.jwt = jwtToken;
-      req.session.createdAt = Date.now();
-      req.session.lastActivity = Date.now();
-      await new Promise((resolve, reject) => {
-        req.session.save((err) => (err ? reject(err) : resolve()));
-      });
+      await startSession(req, res, nonstaff, remember_me === true);
 
       res.json({ success: true, data: nonstaff });
     } catch (error) {

@@ -43,12 +43,12 @@ function decryptData(encryptedObj) {
 }
 
 // Rest of your functions remain the same
-function createJWTToken(userData) {
+function createJWTToken(userData, lifetimeSeconds = 24 * 60 * 60) {
   try {
     const payload = {
       user: userData,
       iat: Math.floor(Date.now() / 1000),
-      exp: Math.floor(Date.now() / 1000) + (24 * 60 * 60)
+      exp: Math.floor(Date.now() / 1000) + lifetimeSeconds
     };
 
     return jwt.sign(payload, JWT_SECRET, {

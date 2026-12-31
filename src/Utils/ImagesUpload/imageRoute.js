@@ -31,6 +31,7 @@ import jwt    from 'jsonwebtoken';
 import crypto from 'crypto';
 import { configDotenv } from 'dotenv';
 import { FtpConnectionPool } from './FtpConnectionPool.js';
+import { hasValidSignature, isProtectedPath, isSupplierToken } from './fileAccess.js';
 
 configDotenv();
 
@@ -83,6 +84,12 @@ function decryptAuthToken(encryptedObj) {
 function verifyImageToken(tokenParam) {
   if (!tokenParam) return false;
   try {
+    // a bare JWT (the session's) is not base64-wrapped
+    if (String(tokenParam).split('.').length === 3) {
+      jwt.verify(tokenParam, process.env.JWT_SECRET, { algorithms: ['HS256'] });
+      return true;
+    }
+
     // req.query is already URL-decoded by Express — no manual decodeURIComponent needed
     const decoded = Buffer.from(tokenParam, 'base64').toString('utf8');
     const parsed  = JSON.parse(decoded);
@@ -112,6 +119,20 @@ imageRouter.get('/dwl/:imagepath/:subpath/:filename', async (req, res) => {
   // }
 
   const { imagepath, subpath, filename } = req.params;
+
+  if (isProtectedPath(`/${imagepath}/${subpath}/${filename}`)) {
+    const { token, exp, sig } = req.query;
+    const allowed =
+      hasValidSignature(`/dwl/${imagepath}/${subpath}/${filename}`, exp, sig) ||
+      // staff are signed in by the session cookie (same check as JwtAuth.js, which keeps the JWT server-side)
+      verifyImageToken(req.session?.jwt) ||
+      verifyImageToken(token) ||
+      isSupplierToken(token);
+    if (!allowed) {
+      return res.status(401).json({ success: false, message: 'Please sign in to open this file.' });
+    }
+  }
+
   const remoteDir = `/${imagepath}/${subpath}`;
 
   try {

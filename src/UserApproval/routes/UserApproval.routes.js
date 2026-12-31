@@ -2,6 +2,7 @@ import express from "express";
 import UserApprovalController from "../controllers/UserApproval.controller.js";
 import { cacheMiddleware } from "../../Middleware/redisCache.js";
 import { attachHierarchyScope } from "../../Middleware/hierarchyScope.js";
+import { PERMISSION, requireScreen, requireSelfOrScreen } from "../../Middleware/requireScreen.js";
 
 const UserApprovalrouter = express.Router();
 
@@ -18,10 +19,10 @@ UserApprovalrouter.get("/get_permission_details",  UserApprovalController.getPer
 // UserApprovalrouter.get("/get_user_screens_and_permisssions/:ecno", UserApprovalController.getUserScreensAndPermissions);
 
 // nt_user_permissions_json — hierarchy + screens/permissions stored as JSON columns
-UserApprovalrouter.get("/get_user_screens_and_permisssions_json/:ecno", UserApprovalController.getUserScreensAndPermissionsJson);
-UserApprovalrouter.post("/save_user_permissions_json", UserApprovalController.saveUserPermissionsJson);
-UserApprovalrouter.get("/get_user_permissions_json/:userId", UserApprovalController.getUserPermissionsJson);
-UserApprovalrouter.put("/update_user_permissions_json/:userId", UserApprovalController.updateUserPermissionsJson);
-UserApprovalrouter.delete("/delete_user_permissions_json/:userId", UserApprovalController.deleteUserPermissionsJson);
+UserApprovalrouter.get("/get_user_screens_and_permisssions_json/:ecno", requireSelfOrScreen("ecno", "RoleApproval", PERMISSION.VIEW), UserApprovalController.getUserScreensAndPermissionsJson);
+UserApprovalrouter.post("/save_user_permissions_json", requireScreen("RoleApproval", PERMISSION.CREATE), UserApprovalController.saveUserPermissionsJson);
+UserApprovalrouter.get("/get_user_permissions_json/:userId", requireScreen("RoleApproval", PERMISSION.VIEW), UserApprovalController.getUserPermissionsJson);
+UserApprovalrouter.put("/update_user_permissions_json/:userId", requireScreen("RoleApproval", PERMISSION.EDIT), UserApprovalController.updateUserPermissionsJson);
+UserApprovalrouter.delete("/delete_user_permissions_json/:userId", requireScreen("RoleApproval", PERMISSION.DELETE), UserApprovalController.deleteUserPermissionsJson);
 
 export default UserApprovalrouter;

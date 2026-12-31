@@ -44,7 +44,9 @@ class UserApprovalService {
   }
 
   static async saveUserPermissionsJson(data) {
-    return this.userMasterRepo.saveUserPermissionsJson(data);
+    const saved = await this.userMasterRepo.saveUserPermissionsJson(data);
+    if (data.user_id) await this.userMasterRepo.approveSignUp(data.user_id);
+    return saved;
   }
 
   static async getUserPermissionsJsonById(userId) {
@@ -52,7 +54,9 @@ class UserApprovalService {
   }
 
   static async updateUserPermissionsJson(userId, data) {
-    return this.userMasterRepo.updateUserPermissionsJson(userId, data);
+    const updated = await this.userMasterRepo.updateUserPermissionsJson(userId, data);
+    if (updated && userId?.userId) await this.userMasterRepo.approveSignUp(userId.userId);
+    return updated;
   }
 
   static async deleteUserPermissionsJson(userId) {

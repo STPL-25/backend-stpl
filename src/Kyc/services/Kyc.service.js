@@ -3,6 +3,7 @@ import crypto from "crypto";
 import bcrypt from "bcryptjs";
 import xml2js from "xml2js";
 import KYCRepo from "../repository/Kyc.repository.js";
+import { setupLink } from "../../SetAccess/setAccess.token.js";
 import { sendSupplierInviteEmail, sendSupplierLoginWhatsApp } from "../../Utils/Notify/notifyClient.js";
 
 const { stripPrefix } = xml2js.processors;
@@ -140,6 +141,17 @@ class KYCServices {
     };
   }
 
+  /** The decision on a KYC change, on WhatsApp too - only for a supplier that chose WhatsApp. */
+  static async sendKycChangeWhatsApp(row, note, send) {
+    const contact = await this.kycRepository.getSupplierContact(row.kyc_basic_info_sno);
+    if (String(contact?.po_channel ?? "").toUpperCase() !== "WHATSAPP") return { sent: false, reason: "supplier did not choose WhatsApp" };
+    return send({
+      template: row.status === "A" ? "kyc_change_approved" : "kyc_change_rejected",
+      to: String(contact.po_mobile ?? "").trim() || String(contact.mobile_number ?? "").trim(),
+      data: { companyName: contact.company_name, requestNo: row.version_no, reason: row.decision_note ?? note },
+    });
+  }
+
   /** Supplier KYC change requests for one approver: { waiting (for me), history (I acted on) } - grn sql/93. */
   static async getKycChangeApprovals(ecno) {
     const [waiting, history] = await this.kycRepository.getKycChangeApprovals(ecno);
@@ -167,6 +179,11 @@ class KYCServices {
       [];
     const row = outcome[0];
 
+    // Final-stage approval (an earlier stage returns next_approver_ecno) — create the supplier's ledger.
+    if (row?.result === "SUCCESS" && data.action === "approve" && !row.next_approver_ecno) {
+      row.supplier_ledger = await this.createSupplierLedger(data.kyc_basic_info_sno, data.ecno);
+    }
+
     // Final-stage approval generated the supplier code — send the portal
     // invite mail (username + temp password, forced reset on first login).
     if (row?.result === "SUCCESS" && row?.supp_code) {
@@ -193,6 +210,18 @@ class KYCServices {
     }
 
     return outcome;
+  }
+
+  // Never throws: the approval is already committed by the stored procedure. A missed ledger can be created later by running
+  // sp_nt_CreateSupplierLedger for that KYC.
+  static async createSupplierLedger(kyc_basic_info_sno, created_by) {
+    try {
+      const ledger = await this.kycRepository.createSupplierLedger(kyc_basic_info_sno, created_by);
+      return { created: true, head_sno: ledger.head_sno, head_code: ledger.head_code, head_name: ledger.head_name };
+    } catch (error) {
+      console.error(`Supplier ledger failed for KYC ${kyc_basic_info_sno}:`, error.message);
+      return { created: false, reason: "The supplier ledger could not be created" };
+    }
   }
 
   // Creates/resets the supplier portal login and emails the credentials.
@@ -225,14 +254,16 @@ class KYCServices {
         suppCode: contact.supp_code,
         tempPassword,
         portalUrl: SUPPLIER_PORTAL_URL,
+        scope: { kyc_basic_info_sno }, // the E-mail Account master picks the sender account from the KYC record's company
       });
 
-      // Also on WhatsApp when the supplier chose WhatsApp for what it receives (KYC "Receive Purchase Orders By", sql/194): the portal
-      // URL, the supplier code and the temporary password, to its PO mobile else its KYC mobile. Best-effort, never throws.
+      // Also on WhatsApp when the supplier chose WhatsApp for what it receives (KYC "Receive Purchase Orders By", sql/194): the supplier
+      // code and a private set-up link (never the password), to its PO mobile else its KYC mobile. Best-effort, never throws.
       let whatsapp = {}; // only present when WhatsApp was attempted
       const waTo = String(contact.po_mobile ?? "").trim() || String(contact.mobile_number ?? "").trim();
       if (String(contact.po_channel ?? "").toUpperCase() === "WHATSAPP" && waTo) {
-        const wa = await sendSupplierLoginWhatsApp({ to: waTo, companyName: contact.company_name || "Supplier", suppCode: contact.supp_code, tempPassword, portalUrl: SUPPLIER_PORTAL_URL });
+        const { link, expiresAt } = setupLink({ kind: "supplier", id: contact.supp_code, passwordHash: password_hash, portalUrl: SUPPLIER_PORTAL_URL });
+        const wa = await sendSupplierLoginWhatsApp({ to: waTo, companyName: contact.company_name || "Supplier", suppCode: contact.supp_code, link, expiresAt });
         whatsapp = { whatsappSent: Boolean(wa.sent) };
         if (!wa.sent) console.error(`Supplier invite: WhatsApp for KYC ${kyc_basic_info_sno} not sent: ${wa.reason}`);
       }

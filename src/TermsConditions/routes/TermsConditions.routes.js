@@ -1,3 +1,4 @@
+import { PERMISSION, requireMaster } from "../../Middleware/requireScreen.js";
 import express from "express";
 import TermsConditionsController from "../controllers/TermsConditions.controller.js";
 import { attachHierarchyScope } from "../../Middleware/hierarchyScope.js";
@@ -22,8 +23,8 @@ TermsConditionsRouter.use(requireStaffOnly);
 TermsConditionsRouter.get("/getTermsConditions",  attachHierarchyScope, TermsConditionsController.getAll);
 TermsConditionsRouter.get("/getTermsConditionsForScope",   TermsConditionsController.getForScope);
 TermsConditionsRouter.get("/getDefaultTermsConditions",    TermsConditionsController.getDefault);
-TermsConditionsRouter.post("/createTermsConditions",       TermsConditionsController.create);
-TermsConditionsRouter.put("/updateTermsConditions",        TermsConditionsController.update);
-TermsConditionsRouter.delete("/deleteTermsConditions",     TermsConditionsController.delete);
+TermsConditionsRouter.post("/createTermsConditions", requireMaster(PERMISSION.CREATE, "TermsConditionsMaster"),       TermsConditionsController.create);
+TermsConditionsRouter.put("/updateTermsConditions", requireMaster(PERMISSION.EDIT, "TermsConditionsMaster"),        TermsConditionsController.update);
+TermsConditionsRouter.delete("/deleteTermsConditions", requireMaster(PERMISSION.DELETE, "TermsConditionsMaster"),     TermsConditionsController.delete);
 
 export default TermsConditionsRouter;

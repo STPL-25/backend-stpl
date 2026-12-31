@@ -155,6 +155,16 @@ class UserApprovalRepository {
 
     // user_id (staff) and login_id (non-staff, dbo.nt_nonstaff_login) are mutually
     // exclusive — sp_nt_SaveUserPermissionsJson stores whichever one is present.
+    /** Giving a new account its access is what approves it (sql/211). Does nothing to an account that is not waiting. */
+    async approveSignUp(user_id) {
+        try {
+            await this.#executeStoredProcedure('sp_nt_ApproveSignUp', { user_id });
+        } catch (error) {
+            if (/could not find stored procedure/i.test(error.message)) return; // sql/211 not applied: nothing waits
+            throw error;
+        }
+    }
+
     async saveUserPermissionsJson({ user_id, user_ecno, login_id, hierarchy, screens }) {
         try {
             const result = await this.#executeStoredProcedure('sp_nt_SaveUserPermissionsJson', {

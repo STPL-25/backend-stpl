@@ -12,10 +12,32 @@
 import { createInAppNotification, notifySupplier } from "../../Utils/Notify/notifyClient.js";
 import { sendPoToSupplier } from "../../Utils/Notify/poDelivery.js";
 import ServiceAgreementRepository from "../repository/ServiceAgreement.repository.js";
+import PurchaseTeamService from "../../PurchaseTeam/services/PurchaseTeam.service.js";
+import { signFileUrl } from "../../Utils/ImagesUpload/fileAccess.js";
+import { buildServicePoPdf } from "./servicePoPdf.js";
 
 const SUPPLIER_PORTAL_URL = process.env.SUPPLIER_PORTAL_URL || "http://localhost:5173/supplier";
 
 const repo = new ServiceAgreementRepository();
+
+/**
+ * Builds the PO's PDF and stores it where ordinary PO PDFs live (so the supplier portal offers the download too).
+ * Never throws: with no PDF the PO still goes out, by the text-only WhatsApp template / an e-mail with no attachment.
+ */
+async function preparePoPdf(po_basic_sno, po_no) {
+  let pdf = {};
+  try {
+    const { header, items } = await repo.getServicePoPdfData(po_basic_sno);
+    const { buffer, totalAmount } = buildServicePoPdf(header, items);
+    const pdfFilename = `${String(po_no).replace(/[^\w.-]+/g, "_")}.pdf`;
+    pdf = { pdfBuffer: buffer, pdfFilename, totalAmount: totalAmount.toFixed(2) };
+    const url = await PurchaseTeamService.storePOPdf({ po_basic_sno, po_no, pdfBuffer: buffer, pdfFilename });
+    return { ...pdf, pdfUrl: signFileUrl(url) };
+  } catch (error) {
+    console.error(`Service PO dispatch: PDF failed for PO ${po_no}:`, error.message);
+    return pdf;
+  }
+}
 
 // Never throws — a dispatch failure must not fail the approval/sweep that
 // triggered it (same philosophy as sp_approve_service_agreement's own
@@ -93,17 +115,19 @@ async function dispatchServicePo(po_basic_sno) {
     }
     contact = { ...(contact ?? {}), email: contact?.email || info.vendor_email };
 
-    const totalAmount = (Number(info.rate_amount) * Number(info.qty)).toFixed(2);
+    const { pdfBuffer, pdfFilename, pdfUrl, totalAmount: pdfTotal } = await preparePoPdf(po_basic_sno, info.po_no);
+    // The message's total matches the PDF's (with GST); without a PDF, qty x rate as before.
+    const totalAmount = pdfTotal ?? (Number(info.rate_amount) * Number(info.qty)).toFixed(2);
     const companyName = info.vendor_name || "Supplier";
     const result = await sendPoToSupplier({
       contact,
       email: {
         companyName, poNo: info.po_no, poDate: info.po_date, requiredDate: info.required_date,
         items: [{ prod_name: info.service_name, qty: info.qty, unit_price: info.rate_amount, total_amount: totalAmount }],
-        totalAmount, termsConditions: null, deliveryAddress: null, portalUrl: SUPPLIER_PORTAL_URL,
+        totalAmount, termsConditions: null, deliveryAddress: null, portalUrl: SUPPLIER_PORTAL_URL, pdfBuffer, pdfFilename,
         scope: { po_basic_sno }, // the E-mail Account master picks the sender account from the PO's company / department
       },
-      whatsapp: { companyName, poNo: info.po_no, poDate: info.po_date, requiredDate: info.required_date, totalAmount, portalUrl: SUPPLIER_PORTAL_URL },
+      whatsapp: { companyName, poNo: info.po_no, poDate: info.po_date, requiredDate: info.required_date, totalAmount, portalUrl: SUPPLIER_PORTAL_URL, pdfUrl, pdfFilename },
     });
     if (!result.sent) console.error(`Service PO dispatch: ${result.channel} to supplier failed for PO ${info.po_no}: ${result.reason}`);
 

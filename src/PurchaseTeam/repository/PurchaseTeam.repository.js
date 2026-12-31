@@ -244,14 +244,15 @@ class PurchaseTeamRepository {
   // ── PO CONFIRMATION (Step 1) ─────────────────────────────────────────────
 
   async savePOConfirmation(confirmationData) {
-    console.log("Saving PO confirmation with data:", confirmationData);
-    return this.executeStoredProcedure("sp_Save_PO_Request", confirmationData);
+    return this.executeStoredProcedure("sp_nt_SavePOConfirmation", confirmationData);
   }
 
-  async getPOConfirmation(prBasicSno) {
+  // prNo separates the parts of a split PR ("PR26270026/1"), which share one pr_basic_sno.
+  async getPOConfirmation(prBasicSno, prNo = null) {
     try {
       const request = mssqlPool.request();
       request.input("pr_basic_sno", mssql.Int, prBasicSno);
+      request.input("pr_no", mssql.VarChar(40), prNo);
       const result = await request.execute("sp_nt_GetPOConfirmation");
       if (!result.recordset || result.recordset.length === 0) return null;
 
@@ -266,6 +267,8 @@ class PurchaseTeamRepository {
       }
       return { ...row, items };
     } catch (error) {
+      // Before sql/212 is applied nothing can have been saved, so there is simply no confirmation to restore.
+      if (error.number === 2812) return null;
       throw new Error(`Database error: ${error.message}`);
     }
   }
@@ -283,9 +286,9 @@ class PurchaseTeamRepository {
       request.input("pr_basic_sno", mssql.Int, prBasicSno);
 
       const result = await request.execute("sp_nt_GetSplitGroups");
-      console.log("Split groups result:", result);
       return result.recordset;
     } catch (error) {
+      if (error.number === 2812) return [];
       throw new Error(`Database error: ${error.message}`);
     }
   }

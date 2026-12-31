@@ -1,10 +1,13 @@
 import bcrypt from "bcryptjs";
 import crypto from "crypto";
 import NonStaffUserRepository from "../repository/NonStaffUser.repository.js";
+import { setupLink } from "../../SetAccess/setAccess.token.js";
 import { sendNonStaffInviteEmail, sendNonStaffLoginWhatsApp } from "../../Utils/Notify/notifyClient.js";
 
 const SALT_ROUNDS = 10;
 const PORTAL_URL = process.env.NONSTAFF_PORTAL_URL || "http://localhost:5173/nonstaff";
+// Only the website of this address is used for the set-up link; the supplier portal is served from the same one.
+const LINK_SITE = process.env.NONSTAFF_PORTAL_URL || process.env.SUPPLIER_PORTAL_URL || PORTAL_URL;
 
 function generateTempPassword() {
   // 10 URL-safe chars, e.g. "aZ3-kQ9pLm" — same scheme as the Supplier portal
@@ -39,12 +42,17 @@ class NonStaffUserService {
       portalUrl: PORTAL_URL,
     });
 
-    // Also on WhatsApp when a mobile number was given: login id, temporary password and the application URL. Best-effort.
+    // Also on WhatsApp when a mobile number was given: login id and a private set-up link (never the password). Best-effort.
     let whatsappSent = false;
     if (phone) {
-      const wa = await sendNonStaffLoginWhatsApp({ to: phone, fullName: full_name, loginId: login?.login_id, tempPassword, portalUrl: PORTAL_URL });
-      whatsappSent = Boolean(wa.sent);
-      if (!wa.sent) console.error(`Non-staff invite: WhatsApp to ${login?.login_id} not sent: ${wa.reason}`);
+      try {
+        const { link, expiresAt } = setupLink({ kind: "nonstaff", id: login?.login_id, passwordHash: password_hash, portalUrl: LINK_SITE });
+        const wa = await sendNonStaffLoginWhatsApp({ to: phone, fullName: full_name, loginId: login?.login_id, link, expiresAt });
+        whatsappSent = Boolean(wa.sent);
+        if (!wa.sent) console.error(`Non-staff invite: WhatsApp to ${login?.login_id} not sent: ${wa.reason}`);
+      } catch (error) {
+        console.error(`Non-staff invite: WhatsApp to ${login?.login_id} not sent: ${error.message}`);
+      }
     }
 
     return { login, emailSent: mailResult.sent, whatsappSent };

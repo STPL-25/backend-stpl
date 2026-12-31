@@ -61,6 +61,7 @@ class KycResubmitService {
         reason: row.reject_reason,
         link: resubmitLink(token),
         expiresAt: row.expires_at,
+        scope: { kyc_basic_info_sno: kycId }, // E-mail Account master
       });
       try {
         await repo.markEmail(row.link_sno, mail.sent, mail.sent ? null : mail.reason ?? "mail service unavailable");

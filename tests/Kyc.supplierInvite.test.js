@@ -6,7 +6,9 @@ const repo = {
   getSupplierContact: jest.fn(),
   createSupplierLogin: jest.fn(),
   approveKyc: jest.fn(),
+  createSupplierLedger: jest.fn(),
 };
+process.env.JWT_SECRET ??= "test-secret";
 const sendSupplierInviteEmail = jest.fn();
 jest.unstable_mockModule("../src/Kyc/repository/Kyc.repository.js", () => ({ default: function KYCRepo() { return repo; } }));
 const sendSupplierLoginWhatsApp = jest.fn();
@@ -36,7 +38,7 @@ describe("sendSupplierInvite", () => {
     expect(sendSupplierInviteEmail.mock.calls[0][0]).toMatchObject({ to: "store@nachammal.com", suppCode: "SCL2604" });
   });
 
-  it("also sends the code, temporary password and portal URL on WhatsApp when the supplier chose WhatsApp", async () => {
+  it("also sends the code and a private set-up link (no password) on WhatsApp when the supplier chose WhatsApp", async () => {
     repo.getSupplierContact.mockResolvedValue({ ...contact, po_channel: "WHATSAPP", mobile_number: "9876543210", po_mobile: null });
     repo.createSupplierLogin.mockResolvedValue({});
     sendSupplierInviteEmail.mockResolvedValue({ sent: true });
@@ -45,8 +47,9 @@ describe("sendSupplierInvite", () => {
     expect(r).toMatchObject({ loginCreated: true, emailSent: true, whatsappSent: true });
     const wa = sendSupplierLoginWhatsApp.mock.calls[0][0];
     expect(wa).toMatchObject({ to: "9876543210", suppCode: "SCL2604" });
-    expect(wa.tempPassword).toBe(sendSupplierInviteEmail.mock.calls[0][0].tempPassword);
-    expect(wa.portalUrl).toBeTruthy();
+    expect(wa.tempPassword).toBeUndefined();
+    expect(JSON.stringify(wa)).not.toContain(sendSupplierInviteEmail.mock.calls[0][0].tempPassword);
+    expect(wa.link).toMatch(/\/set_access#t=[\w-]+\.[\w-]+$/);
   });
 
   it("does not use WhatsApp for a supplier that did not choose it", async () => {
@@ -100,5 +103,32 @@ describe("approveKyc - the invite only follows a final approval that made a supp
     const out = await KYCServices.approveKyc({ kyc_basic_info_sno: 101, ecno: "KTM1148", action: "approve" });
     expect(out[0].supplier_invite).toBeUndefined();
     expect(repo.getSupplierContact).not.toHaveBeenCalled();
+  });
+});
+
+describe("approveKyc - the supplier ledger follows the final approval (sql/203)", () => {
+  const approve = () => KYCServices.approveKyc({ kyc_basic_info_sno: 101, ecno: "ED001", action: "approve" });
+
+  it("creates the ledger on the final approval, even when no supplier code came out of it", async () => {
+    repo.approveKyc.mockResolvedValue([[{ result: "SUCCESS", message: "KYC fully approved.", supp_code: null }]]);
+    repo.createSupplierLedger.mockResolvedValue({ head_sno: 900, head_code: "SL000101", head_name: "KANINI TECHNOLOGY" });
+    const out = await approve();
+    expect(repo.createSupplierLedger).toHaveBeenCalledWith(101, "ED001");
+    expect(out[0].supplier_ledger).toEqual({ created: true, head_sno: 900, head_code: "SL000101", head_name: "KANINI TECHNOLOGY" });
+  });
+
+  it("keeps the approval when the ledger cannot be created", async () => {
+    repo.approveKyc.mockResolvedValue([[{ result: "SUCCESS", supp_code: "SCL2604" }]]);
+    repo.getSupplierContact.mockResolvedValue({ ...contact, email: null });
+    repo.createSupplierLedger.mockRejectedValue(new Error("Database error: missing procedure"));
+    const out = await approve();
+    expect(out[0].result).toBe("SUCCESS");
+    expect(out[0].supplier_ledger).toMatchObject({ created: false });
+  });
+
+  it("creates none at an earlier stage", async () => {
+    repo.approveKyc.mockResolvedValue([[{ result: "SUCCESS", next_approver_ecno: "ED001" }]]);
+    await approve();
+    expect(repo.createSupplierLedger).not.toHaveBeenCalled();
   });
 });

@@ -54,6 +54,18 @@ class OrgDashboardRepository {
       throw new Error(`Error loading the business overview: ${error.message}`);
     }
   }
+  /** sp_nt_GetNextMonthExpenseEstimate (sql/202), same scope rule as the business overview. */
+  async getNextMonthEstimate(hierarchy) {
+    try {
+      const request = mssqlPool.request();
+      request.input("jsonInput", mssql.NVarChar(mssql.MAX), JSON.stringify({ hierarchy: Array.isArray(hierarchy) ? hierarchy : [] }));
+      const result = await request.execute("sp_nt_GetNextMonthExpenseEstimate");
+      const [meta, lines] = result.recordsets;
+      return { meta: meta?.[0] ?? {}, lines: lines ?? [] };
+    } catch (error) {
+      throw new Error(`Error estimating next month's expense: ${error.message}`);
+    }
+  }
 }
 
 export default OrgDashboardRepository;

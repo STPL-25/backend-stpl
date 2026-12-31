@@ -4,8 +4,9 @@ import KYCServices from "../services/Kyc.service.js";
 import { invalidateCache } from "../../Middleware/redisCache.js";
 import { decryptFormPayload } from "../../Middleware/payloadCrypto.js";
 import { validateKycCreate } from "../validation/kycValidation.js";
+import { bankNameMismatches } from "../validation/nameMatch.js";
 import CommonMasterServices from "../../Masters/Services/CommonMasterServices.js";
-import { createInAppNotification, notifySupplier, notifyDecision } from "../../Utils/Notify/notifyClient.js";
+import { createInAppNotification, notifySupplier, notifyDecision, sendWhatsAppTemplate } from "../../Utils/Notify/notifyClient.js";
 import SupplierOnboardingService from "../../SupplierOnboarding/SupplierOnboarding.service.js";
 
 // Only these masters are exposed to anonymous /api/public_kyc callers —
@@ -182,6 +183,9 @@ class KYCControllers {
       res.json({ success: true, data: row, message });
 
       // Best-effort alerts - never affect the response above.
+      if (row.status === "A" || row.status === "R") {
+        KYCServices.sendKycChangeWhatsApp(row, note, sendWhatsAppTemplate).catch(() => {});
+      }
       const who = `${row.company_name}${row.supp_code ? ` (${row.supp_code})` : ""}`;
       if (row.status === "P" && row.next_approver_ecno) {
         createInAppNotification({
@@ -291,6 +295,20 @@ class KYCControllers {
           error: `Missing required field${errors.length > 1 ? "s" : ""}: ${errors.join(", ")}`,
           fields: errors,
         });
+      }
+
+      // Bank account holder must be the supplier itself: legal / trade name match.
+      // Holds for typed names too (Cashfree down), so it is checked here, not on the lookup.
+      const payViaPortal = kycData.pay_via_portal === true || kycData.pay_via_portal === "true";
+      if (!payViaPortal) {
+        const { names, bad } = bankNameMismatches(kycData.bankDetails, kycData);
+        if (bad.length) {
+          return res.status(422).json({
+            success: false,
+            error: `Bank account holder name "${bad[0].holder}" must match the legal name or trade name${names.length ? ` (${names.join(" / ")})` : ""}`,
+            fields: bad.map((b) => `bank[${b.index}].ac_holder_name`),
+          });
+        }
       }
 
       // Same rule the form checks up front, enforced again for direct API calls.

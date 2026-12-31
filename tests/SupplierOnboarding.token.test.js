@@ -12,39 +12,25 @@ beforeEach(() => {
 });
 
 describe("seal / open", () => {
-  it("round-trips the link number, the companies and the expiry", () => {
-    const token = sealOnboardingToken({ linkSno: 42, companies: [2, 1], expiresAt: IN_A_WEEK });
-    const opened = openOnboardingToken(token);
-    expect(opened.linkSno).toBe(42);
-    expect(opened.companies).toEqual([1, 2]); // sorted, so the order a buyer ticked them in does not matter
-    expect(Math.abs(opened.expiresAt - IN_A_WEEK)).toBeLessThan(1000);
+  it("is 22 URL-safe characters and round-trips the link number", () => {
+    const token = sealOnboardingToken({ linkSno: 123456 });
+    expect(token).toMatch(/^[A-Za-z0-9_-]{22}$/);
+    expect(openOnboardingToken(token)).toEqual({ linkSno: 123456 });
   });
 
-  it("collapses duplicate companies", () => {
-    const opened = openOnboardingToken(sealOnboardingToken({ linkSno: 1, companies: [2, 2, 2], expiresAt: IN_A_WEEK }));
-    expect(opened.companies).toEqual([2]);
-  });
-
-  it("is URL-safe and shows neither the companies nor the link number", () => {
-    const token = sealOnboardingToken({ linkSno: 123456, companies: [2], expiresAt: IN_A_WEEK });
-    expect(token).toMatch(/^[A-Za-z0-9_-]+$/);
-    expect(token.length).toBeLessThan(200);
-    const plain = Buffer.from(token, "base64url").toString("latin1");
-    expect(plain).not.toContain("123456");
-    expect(plain).not.toContain('"c"');
-    expect(plain).not.toContain("GARSONS");
-  });
-
-  it("makes a different token every time (random IV) that opens to the same thing", () => {
-    const a = sealOnboardingToken({ linkSno: 5, companies: [2], expiresAt: IN_A_WEEK });
-    const b = sealOnboardingToken({ linkSno: 5, companies: [2], expiresAt: IN_A_WEEK });
-    expect(a).not.toBe(b);
-    expect(openOnboardingToken(a).linkSno).toBe(openOnboardingToken(b).linkSno);
+  it("still opens an old long (encrypted) token that was already sent", () => {
+    const key = Buffer.from(crypto.hkdfSync("sha256", "test-secret-one", "supplier-onboarding-link", "aes-256-gcm key v1", 32));
+    const iv = crypto.randomBytes(12);
+    const c = crypto.createCipheriv("aes-256-gcm", key, iv, { authTagLength: 16 });
+    c.setAAD(Buffer.from("supplier-onboarding-link/v1"));
+    const body = Buffer.concat([c.update(JSON.stringify({ v: 1, l: 42, c: [1, 2], x: Math.floor(IN_A_WEEK / 1000) })), c.final()]);
+    const token = Buffer.concat([iv, c.getAuthTag(), body]).toString("base64url");
+    expect(openOnboardingToken(token)).toMatchObject({ linkSno: 42, companies: [1, 2] });
   });
 });
 
 describe("a token that is not ours is refused", () => {
-  const good = () => sealOnboardingToken({ linkSno: 9, companies: [2], expiresAt: IN_A_WEEK });
+  const good = () => sealOnboardingToken({ linkSno: 9 });
 
   it.each([
     ["nothing", undefined],
@@ -58,10 +44,10 @@ describe("a token that is not ours is refused", () => {
     expect(() => openOnboardingToken(value)).toThrow(OnboardingTokenError);
   });
 
-  it("any single changed character (the AES-GCM tag catches an edit anywhere)", () => {
+  it("any single changed character (the signature catches an edit anywhere)", () => {
     const token = good();
-    // not the LAST character: its low bits are base64 padding, so two different final characters can decode to the same bytes
-    for (const i of [0, 5, 12, 20, 30, token.length - 2]) {
+    // every position, the last one included
+    for (let i = 0; i < token.length; i++) {
       const swapped = token[i] === "A" ? "B" : "A";
       const edited = token.slice(0, i) + swapped + token.slice(i + 1);
       expect(() => openOnboardingToken(edited)).toThrow(OnboardingTokenError);
@@ -134,11 +120,7 @@ describe("the secret", () => {
 });
 
 describe("seal refuses nonsense", () => {
-  it.each([
-    [{ linkSno: 0, companies: [1], expiresAt: IN_A_WEEK }],
-    [{ linkSno: 1.5, companies: [1], expiresAt: IN_A_WEEK }],
-    [{ linkSno: 1, companies: [1], expiresAt: "not a date" }],
-  ])("%j", (args) => {
-    expect(() => sealOnboardingToken(args)).toThrow();
+  it.each([0, 1.5, -1, 2 ** 32, "7"])("%j", (linkSno) => {
+    expect(() => sealOnboardingToken({ linkSno })).toThrow();
   });
 });

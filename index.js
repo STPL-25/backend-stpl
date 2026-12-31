@@ -10,6 +10,8 @@ import session from "express-session";
 // import { createClient } from "redis";
 // import { createAdapter } from "@socket.io/redis-adapter";
 import cookieParser from "cookie-parser";
+import { restoreRemembered, rememberedUser } from "./src/AuthMiddleware/rememberMe.js";
+import { createJWTToken } from "./src/AuthMiddleware/TokenAuth.js";
 import { configDotenv } from "dotenv";
 import swaggerUi from "swagger-ui-express";
 import { swaggerSpec } from "./src/swagger/swaggerConfig.js";
@@ -37,6 +39,8 @@ import PRrouter from "./src/PR/routes/PR.routes.js";
 import ApprovalEditRouter from "./src/ApprovalEdit/routes/ApprovalEdit.routes.js";
 import POrouter from "./src/PO/routes/PO.routes.js";
 import PRTrackingRouter from "./src/PRTracking/routes/PRTracking.routes.js";
+import BillStatusRouter from "./src/BillStatus/routes/BillStatus.routes.js";
+import SupplierLedgerRouter from "./src/SupplierLedger/SupplierLedger.routes.js";
 import PRTrackingService from "./src/PRTracking/services/PRTracking.service.js";
 import { registerPrTrackRoom } from "./src/PRTracking/socket/prTrackRoom.js";
 import StorePOrouter from "./src/StorePO/routes/StorePO.routes.js";
@@ -92,13 +96,15 @@ const redisClient = null;
 // ----------------------------
 // Allowed CORS origins (HTTP + Socket.IO) — CLIENT_URL may be a comma-separated
 // list; localhost dev origins are only added outside production
-// const allowedOrigins = [
-//     ...(process.env.CLIENT_URL?.split(",").map((o) => o.trim()) ?? []),
-//     ...(process.env.NODE_ENV !== "production"
-//         ? ["http://localhost:5173"]
-//         : []),
-// ].filter(Boolean);
-const allowedOrigins = true;
+// CORS_CREDENTIALS_ORIGINS is the gateway's list of staff-web origins; set the same value here. Never `true`: it echoes any
+// website's origin back with credentials, so that site could use a signed-in staff session.
+const allowedOrigins = [
+    ...`${process.env.CLIENT_URL ?? ""},${process.env.CORS_CREDENTIALS_ORIGINS ?? ""}`
+        .split(",").map((o) => o.trim().replace(/\/+$/, "")),
+    ...(process.env.NODE_ENV !== "production"
+        ? ["http://localhost:5173", "http://127.0.0.1:5173"]
+        : []),
+].filter(Boolean);
 
 const io = new Server(server, {
     cors: {
@@ -127,6 +133,10 @@ const io = new Server(server, {
 // Socket.IO: load the express session from the cookie so socket.request.session.jwt is available
 io.use((socket, next) => {
     sessionMiddleware(socket.request, {}, next);
+});
+
+io.use((socket, next) => {
+    cookieParser()(socket.request, {}, () => restoreRemembered(socket.request, {}, next));
 });
 
 // Socket.IO session authentication — reads JWT from server-side session (HttpOnly cookie)
@@ -411,6 +421,7 @@ const sessionMiddleware = session({
     },
 });
 app.use(sessionMiddleware);
+app.use(restoreRemembered);
 
 
 // Make io and redisClient available in all route handlers
@@ -449,8 +460,14 @@ app.get("/health", (_req, res) =>
 // session cookie into a bearer token — without either service sharing a
 // session store.
 app.get("/internal/session-jwt", (req, res) => {
-    if (!req.session?.jwt) return res.status(401).json({ success: false });
-    res.json({ jwt: req.session.jwt });
+    if (req.session?.jwt) {
+        // Work done in the other services counts as activity too, not only calls to this one.
+        req.session.lastActivity = Date.now();
+        return res.json({ jwt: req.session.jwt });
+    }
+    const user = rememberedUser(req);
+    if (!user) return res.status(401).json({ success: false });
+    res.json({ jwt: createJWTToken(user) });
 });
 
 // Internal: grn-service (stateless, no Socket.IO of its own) posts here to
@@ -485,7 +502,7 @@ app.use("/api/secure",   signUpRouter);
 app.use("/api/common_master",      verifyJWT,   commonMasterRouter);
 app.use("/api/user_approval",      verifyJWT,    UserApprovalrouter);
 app.use("/api/org_dashboard",      verifyJWT,    OrgDashboardRouter);
-app.use("/api/common_basic_details",     commonBasicDetailsRouter);
+app.use("/api/common_basic_details", verifyJWT, commonBasicDetailsRouter);
 app.use("/api/budget",            verifyJWT,      BudgetRouter);
 app.use("/api/kyc",                verifyJWT,    Kycrouter);
 app.use("/api/service_vendor_kyc", verifyJWT,    ServiceVendorKycRouter);
@@ -498,6 +515,8 @@ app.use("/api/pr",                    verifyJWT,                    PRrouter);
 app.use("/api/approval_edit",          verifyJWT,                    ApprovalEditRouter);
 app.use("/api/po",                    verifyJWT,                    POrouter);
 app.use("/api/pr_tracking",           verifyJWT,          PRTrackingRouter);
+app.use("/api/bill_status",           verifyJWT,          BillStatusRouter);
+app.use("/api/vendor_ledgers",      verifyJWT,          SupplierLedgerRouter);
 // app.use("/api/store_po",             apiLimiter, verifyJWT, payloadCrypto, StorePOrouter);
 app.use("/api/purchase_team",       verifyJWT,       PurchaseTeamRouter);
 app.use("/api/terms_conditions",    verifyJWT,       TermsConditionsRouter);
