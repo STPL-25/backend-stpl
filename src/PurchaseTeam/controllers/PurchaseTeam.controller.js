@@ -294,9 +294,11 @@ class PurchaseTeamController {
         pdfBuffer: file.buffer,
         pdfFilename: file.originalname || `${po_no}.pdf`,
         po_basic_sno: po_basic_sno ? Number(po_basic_sno) : undefined,
+        sent_by: req.user_ecno,
       });
 
-      res.json({ success: true, data, message: "Purchase Order emailed to supplier" });
+      const via = data.channel === "WHATSAPP" ? "WhatsApp" : "e-mail";
+      res.json({ success: true, data, message: data.sent ? `Purchase Order sent to supplier by ${via}` : "Purchase Order could not be sent to the supplier" });
 
       // Additive-only PR tracking hook — fires after the response above is
       // already sent, never affects it either way.
@@ -305,6 +307,9 @@ class PurchaseTeamController {
           po_basic_sno: Number(po_basic_sno),
           status_by: req.user_ecno,
           io: req.io,
+          sent: data.sent,
+          channel: data.channel,
+          sent_to: data.sent_to,
         }).catch((err) => console.error("PR tracking hook (sendPOEmail) failed:", err.message));
       }
     } catch (error) {

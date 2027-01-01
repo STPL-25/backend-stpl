@@ -38,7 +38,7 @@ describe("sendSupplierInvite", () => {
     expect(sendSupplierInviteEmail.mock.calls[0][0]).toMatchObject({ to: "store@nachammal.com", suppCode: "SCL2604" });
   });
 
-  it("also sends the code and a private set-up link (no password) on WhatsApp when the supplier chose WhatsApp", async () => {
+  it("also sends the code and a sign-in link that carries code + temporary password on WhatsApp", async () => {
     repo.getSupplierContact.mockResolvedValue({ ...contact, po_channel: "WHATSAPP", mobile_number: "9876543210", po_mobile: null });
     repo.createSupplierLogin.mockResolvedValue({});
     sendSupplierInviteEmail.mockResolvedValue({ sent: true });
@@ -48,8 +48,10 @@ describe("sendSupplierInvite", () => {
     const wa = sendSupplierLoginWhatsApp.mock.calls[0][0];
     expect(wa).toMatchObject({ to: "9876543210", suppCode: "SCL2604" });
     expect(wa.tempPassword).toBeUndefined();
-    expect(JSON.stringify(wa)).not.toContain(sendSupplierInviteEmail.mock.calls[0][0].tempPassword);
-    expect(wa.link).toMatch(/\/set_access#t=[\w-]+\.[\w-]+$/);
+    const { tempPassword } = sendSupplierInviteEmail.mock.calls[0][0];
+    expect(JSON.stringify(wa)).not.toContain(tempPassword); // never readable in the message itself
+    expect(wa.link).toMatch(/\/supplier#l=[\w-]+$/);
+    expect(JSON.parse(Buffer.from(wa.link.split("#l=")[1], "base64url").toString())).toEqual({ i: "SCL2604", p: tempPassword });
   });
 
   it("does not use WhatsApp for a supplier that did not choose it", async () => {

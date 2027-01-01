@@ -366,6 +366,20 @@ class PurchaseTeamRepository {
     return result.recordset[0];
   }
 
+  async logPoSend(row) {
+    const request = mssqlPool.request();
+    request.input("po_basic_sno", mssql.Int, row.po_basic_sno);
+    request.input("po_no", mssql.VarChar(60), row.po_no ?? null);
+    request.input("channel", mssql.VarChar(10), row.channel);
+    request.input("requested_channel", mssql.VarChar(10), row.requested_channel);
+    request.input("sent_to", mssql.NVarChar(200), row.sent_to);
+    request.input("send_status", mssql.VarChar(10), row.send_status);
+    request.input("reason", mssql.NVarChar(500), row.reason);
+    request.input("po_pdf_url", mssql.NVarChar(500), row.po_pdf_url);
+    request.input("sent_by", mssql.VarChar(50), row.sent_by);
+    await request.execute("sp_nt_LogPoSend");
+  }
+
   async getPrNoByPoBasicSno(po_basic_sno) {
     const request = mssqlPool.request();
     request.input("po_basic_sno", mssql.Int, po_basic_sno);

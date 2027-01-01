@@ -22,6 +22,11 @@ class PRTrackingService {
     return repository.getOrgPRTracking(scope);
   }
 
+  async getPoSendReport({ ecno, ...filters }) {
+    const all_scope = await this.canViewOrgTracking(ecno);
+    return repository.getPoSendReport({ ecno, all_scope, ...filters });
+  }
+
   // Who may open one PR's timeline: its requester, anyone whose org access covers it, or anyone in its approval journey.
   async checkPrAccess(args) {
     return repository.checkPrAccess(args);
@@ -48,6 +53,7 @@ class PRTrackingService {
 
     // sql/99 — null when the engine has no record of this PR
     const approvalEngine = await repository.getApprovalEngine(pr_no);
+    const poSends = await repository.getPoSends(pr_no);
 
     return {
       prHeader,
@@ -69,6 +75,8 @@ class PRTrackingService {
       prCore,
       // The engine's stage states and action log: conditional stages, forwards, send-backs, edits.
       approvalEngine,
+      // sql/218: each attempt to send a PO of this PR to its supplier (channel, recipient, result, PDF).
+      poSends,
     };
   }
 

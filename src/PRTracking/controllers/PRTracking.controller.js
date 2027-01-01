@@ -59,6 +59,28 @@ class PRTrackingController {
     }
   }
 
+  // Where POs were sent: own PRs, plus everything in the caller's org access with the org view permission.
+  static async getPoSendReport(req, res) {
+    try {
+      const ecno = req.user_ecno;
+      if (!ecno) return res.status(401).json({ success: false, error: "Unauthorized" });
+
+      const day = (v) => (/^\d{4}-\d{2}-\d{2}$/.test(v ?? "") ? v : null);
+      const oneOf = (v, allowed) => (allowed.includes(v) ? v : null);
+      const data = await PRTrackingService.getPoSendReport({
+        ecno,
+        hierarchy: req.hierarchyJson ?? [],
+        from_date: day(req.query.from_date),
+        to_date: day(req.query.to_date),
+        channel: oneOf(req.query.channel, ["EMAIL", "WHATSAPP"]),
+        send_status: oneOf(req.query.send_status, ["SENT", "FAILED"]),
+      });
+      res.json({ success: true, data });
+    } catch (error) {
+      res.status(500).json({ success: false, error: error.message });
+    }
+  }
+
   static async getTimeline(req, res) {
     try {
       const ecno = req.user_ecno;

@@ -96,6 +96,7 @@ class PurchaseTeamService {
     pdfBuffer,
     pdfFilename,
     po_basic_sno,
+    sent_by,
   }) {
     let po_pdf_url;
     try {
@@ -115,9 +116,18 @@ class PurchaseTeamService {
       data: { kind: "po", view: "workspace", po_basic_sno: po_basic_sno ?? undefined, po_no },
     }).catch(() => {});
 
+    // Every outcome, sent or not, goes to the PO send log (sql/218) that PR Tracking and the report read.
+    const finish = async (outcome) => {
+      await this.recordPoSend({
+        po_basic_sno, po_no, po_pdf_url, sent_by,
+        channel: outcome.channel, requested: outcome.requested, to: outcome.sent_to, sent: outcome.sent, reason: outcome.reason,
+      });
+      return outcome;
+    };
+
     try {
       const contact = await this.repo.getVendorContact(vendor_sno);
-      if (!contact) return { emailSent: false, reason: "Vendor KYC record not found", po_pdf_url };
+      if (!contact) return finish({ emailSent: false, sent: false, reason: "Vendor KYC record not found", po_pdf_url });
 
       const safeItems = Array.isArray(items) ? items : [];
       const totalAmount = safeItems.reduce(
@@ -139,18 +149,38 @@ class PurchaseTeamService {
       if (!result.sent) console.error(`PO ${po_no}: not delivered by ${result.channel}: ${result.reason}`);
 
       // emailSent keeps its old meaning for existing callers: "the PO reached the supplier by e-mail".
-      return {
+      return finish({
         emailSent: result.channel === "EMAIL" && result.sent,
         sent: result.sent,
         channel: result.channel,
+        requested: result.requested,
         sent_to: result.to,
         login_email: contact.email,
         po_pdf_url,
         ...(result.reason ? { reason: result.reason } : {}),
-      };
+      });
     } catch (error) {
       console.error("PO delivery failed:", error.message);
-      return { emailSent: false, sent: false, reason: error.message, po_pdf_url };
+      return finish({ emailSent: false, sent: false, reason: error.message, po_pdf_url });
+    }
+  }
+
+  /** One row per send attempt (sql/218). Never throws: a logging failure must not look like a send failure. */
+  static async recordPoSend({ po_basic_sno, po_no, channel, requested, to, sent, reason, po_pdf_url, sent_by }) {
+    if (!po_basic_sno) return;
+    try {
+      await this.repo.logPoSend({
+        po_basic_sno, po_no,
+        channel: channel || "EMAIL",
+        requested_channel: requested ?? null,
+        sent_to: to ?? null,
+        send_status: sent ? "SENT" : "FAILED",
+        reason: reason ? String(reason).slice(0, 500) : null,
+        po_pdf_url: po_pdf_url ?? null,
+        sent_by: sent_by ?? null,
+      });
+    } catch (error) {
+      console.error(`PO ${po_no}: send log failed:`, error.message);
     }
   }
 
@@ -158,16 +188,20 @@ class PurchaseTeamService {
   // sendPOEmail's own response is already decided — logs the transition and
   // pushes a live update to the requester's tracking page. Swallows its own
   // errors so a tracking-side failure can never surface as a PO-send failure.
-  static async logSentToSupplierAndBroadcast({ po_basic_sno, status_by, io }) {
+  static async logSentToSupplierAndBroadcast({ po_basic_sno, status_by, io, sent, channel, sent_to }) {
     if (!po_basic_sno) return;
     try {
-      await this.repo.logPOSentToSupplier(po_basic_sno, status_by, "PO emailed to supplier");
+      // The "sent to supplier" history row is written only when the message was actually accepted.
+      if (sent) {
+        const by = channel === "WHATSAPP" ? "WhatsApp" : "E-mail";
+        await this.repo.logPOSentToSupplier(po_basic_sno, status_by, `PO sent to supplier by ${by}${sent_to ? ` (${sent_to})` : ""}`.slice(0, 250));
+      }
       const pr_no = await this.repo.getPrNoByPoBasicSno(po_basic_sno);
       if (pr_no && io) {
         io.to(`pr:track:${pr_no}`).emit("pr:track:updated", {
           pr_no,
-          stage: "PO Sent",
-          status: "SENT_TO_SUPPLIER",
+          stage: sent ? "PO Sent" : "PO not sent",
+          status: sent ? "SENT_TO_SUPPLIER" : "SEND_FAILED",
           payload: { po_basic_sno, status_by },
         });
       }

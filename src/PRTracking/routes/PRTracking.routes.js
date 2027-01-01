@@ -11,6 +11,7 @@ PRTrackingRouter.get("/canViewOrgTracking", PRTrackingController.canViewOrgTrack
 PRTrackingRouter.get("/getOrgTracking", attachHierarchyScope, PRTrackingController.getOrgTracking);
 // One PR's full journey: only for its requester, someone whose org access covers it, or someone in its approval
 // chain (sql/189) — attachHierarchyScope supplies the org access the controller checks against.
+PRTrackingRouter.get("/getPoSendReport", attachHierarchyScope, PRTrackingController.getPoSendReport);
 PRTrackingRouter.get("/getTimeline/:pr_no", attachHierarchyScope, PRTrackingController.getTimeline);
 
 export default PRTrackingRouter;

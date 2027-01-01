@@ -3,7 +3,7 @@ import crypto from "crypto";
 import bcrypt from "bcryptjs";
 import xml2js from "xml2js";
 import KYCRepo from "../repository/Kyc.repository.js";
-import { setupLink } from "../../SetAccess/setAccess.token.js";
+import { signInLink } from "../../SetAccess/signIn.link.js";
 import { sendSupplierInviteEmail, sendSupplierLoginWhatsApp } from "../../Utils/Notify/notifyClient.js";
 
 const { stripPrefix } = xml2js.processors;
@@ -258,12 +258,12 @@ class KYCServices {
       });
 
       // Also on WhatsApp when the supplier chose WhatsApp for what it receives (KYC "Receive Purchase Orders By", sql/194): the supplier
-      // code and a private set-up link (never the password), to its PO mobile else its KYC mobile. Best-effort, never throws.
+      // code and a link that opens the login page with code + temporary password filled in, to its PO mobile else its KYC mobile. Best-effort, never throws.
       let whatsapp = {}; // only present when WhatsApp was attempted
       const waTo = String(contact.po_mobile ?? "").trim() || String(contact.mobile_number ?? "").trim();
       if (String(contact.po_channel ?? "").toUpperCase() === "WHATSAPP" && waTo) {
-        const { link, expiresAt } = setupLink({ kind: "supplier", id: contact.supp_code, passwordHash: password_hash, portalUrl: SUPPLIER_PORTAL_URL });
-        const wa = await sendSupplierLoginWhatsApp({ to: waTo, companyName: contact.company_name || "Supplier", suppCode: contact.supp_code, link, expiresAt });
+        const link = signInLink({ portalUrl: SUPPLIER_PORTAL_URL, id: contact.supp_code, password: tempPassword });
+        const wa = await sendSupplierLoginWhatsApp({ to: waTo, companyName: contact.company_name || "Supplier", suppCode: contact.supp_code, link });
         whatsapp = { whatsappSent: Boolean(wa.sent) };
         if (!wa.sent) console.error(`Supplier invite: WhatsApp for KYC ${kyc_basic_info_sno} not sent: ${wa.reason}`);
       }

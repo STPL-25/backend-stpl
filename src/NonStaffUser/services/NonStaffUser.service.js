@@ -1,12 +1,12 @@
 import bcrypt from "bcryptjs";
 import crypto from "crypto";
 import NonStaffUserRepository from "../repository/NonStaffUser.repository.js";
-import { setupLink } from "../../SetAccess/setAccess.token.js";
+import { signInLink } from "../../SetAccess/signIn.link.js";
 import { sendNonStaffInviteEmail, sendNonStaffLoginWhatsApp } from "../../Utils/Notify/notifyClient.js";
 
 const SALT_ROUNDS = 10;
 const PORTAL_URL = process.env.NONSTAFF_PORTAL_URL || "http://localhost:5173/nonstaff";
-// Only the website of this address is used for the set-up link; the supplier portal is served from the same one.
+// Only the website of this address is used for the sign-in link (non-staff sign in on its home page); the supplier portal is served from the same one.
 const LINK_SITE = process.env.NONSTAFF_PORTAL_URL || process.env.SUPPLIER_PORTAL_URL || PORTAL_URL;
 
 function generateTempPassword() {
@@ -42,12 +42,12 @@ class NonStaffUserService {
       portalUrl: PORTAL_URL,
     });
 
-    // Also on WhatsApp when a mobile number was given: login id and a private set-up link (never the password). Best-effort.
+    // Also on WhatsApp when a mobile number was given: login id and a link that opens sign-in with id + temporary password filled in. Best-effort.
     let whatsappSent = false;
     if (phone) {
       try {
-        const { link, expiresAt } = setupLink({ kind: "nonstaff", id: login?.login_id, passwordHash: password_hash, portalUrl: LINK_SITE });
-        const wa = await sendNonStaffLoginWhatsApp({ to: phone, fullName: full_name, loginId: login?.login_id, link, expiresAt });
+        const link = signInLink({ portalUrl: new URL("/", LINK_SITE), id: login?.login_id, password: tempPassword });
+        const wa = await sendNonStaffLoginWhatsApp({ to: phone, fullName: full_name, loginId: login?.login_id, link });
         whatsappSent = Boolean(wa.sent);
         if (!wa.sent) console.error(`Non-staff invite: WhatsApp to ${login?.login_id} not sent: ${wa.reason}`);
       } catch (error) {

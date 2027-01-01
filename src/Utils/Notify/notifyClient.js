@@ -144,12 +144,12 @@ const sendPOGeneratedWhatsApp = ({ to, companyName, poNo, poDate, requiredDate, 
 const sendSupplierOnboardingWhatsApp = ({ to, supplierName, companyNames, link, expiresAt }) =>
   sendWhatsAppTemplate({ template: "supplier_onboarding", to, data: { supplierName, companyNames, link, expiresAt } });
 
-/** Portal login (supplier code + temporary password + portal URL) on WhatsApp. */
-const sendSupplierLoginWhatsApp = ({ to, companyName, suppCode, link, expiresAt }) =>
-  sendWhatsAppTemplate({ template: "supplier_login", to, data: { companyName, suppCode, link, expiresAt } });
+/** Portal login on WhatsApp: supplier code + a link that fills in the code and temporary password (SetAccess/signIn.link.js). */
+const sendSupplierLoginWhatsApp = ({ to, companyName, suppCode, link }) =>
+  sendWhatsAppTemplate({ template: "supplier_login", to, data: { companyName, suppCode, link } });
 
-const sendNonStaffLoginWhatsApp = ({ to, fullName, loginId, link, expiresAt }) =>
-  sendWhatsAppTemplate({ template: "nonstaff_login", to, data: { fullName, loginId, link, expiresAt } });
+const sendNonStaffLoginWhatsApp = ({ to, fullName, loginId, link }) =>
+  sendWhatsAppTemplate({ template: "nonstaff_login", to, data: { fullName, loginId, link } });
 
 const sendKycResubmitWhatsApp = ({ to, companyName, reason, link, expiresAt }) =>
   sendWhatsAppTemplate({ template: "kyc_resubmit", to, data: { companyName, reason, link, expiresAt } });

@@ -82,6 +82,37 @@ class PRTrackingRepository {
     }
   }
 
+  // Where each PO of this PR was sent (sql/218). Best-effort: a database without the log just shows none.
+  async getPoSends(pr_no) {
+    try {
+      const request = mssqlPool.request();
+      request.input("pr_no", mssql.VarChar(30), pr_no);
+      const result = await request.execute("sp_nt_GetPoSendLogByPr");
+      return result.recordset ?? [];
+    } catch (error) {
+      console.error("PO send log unavailable:", error.message);
+      return [];
+    }
+  }
+
+  // `all_scope` = holds the org view permission; without it only POs of the caller's own PRs are returned.
+  async getPoSendReport({ ecno, all_scope, hierarchy, from_date, to_date, channel, send_status }) {
+    try {
+      const request = mssqlPool.request();
+      request.input("ecno", mssql.VarChar(50), ecno);
+      request.input("all_scope", mssql.Bit, all_scope ? 1 : 0);
+      request.input("HierarchyJson", mssql.NVarChar(mssql.MAX), JSON.stringify(hierarchy ?? []));
+      request.input("from_date", mssql.VarChar(10), from_date ?? null);
+      request.input("to_date", mssql.VarChar(10), to_date ?? null);
+      request.input("channel", mssql.VarChar(10), channel ?? null);
+      request.input("send_status", mssql.VarChar(10), send_status ?? null);
+      const result = await request.execute("sp_nt_GetPoSendReport");
+      return result.recordset;
+    } catch (error) {
+      throw new Error(`Database error: ${error.message}`);
+    }
+  }
+
   async getPrNoByPoBasicSno(po_basic_sno) {
     try {
       const request = mssqlPool.request();

@@ -32,7 +32,7 @@ async function preparePoPdf(po_basic_sno, po_no) {
     const pdfFilename = `${String(po_no).replace(/[^\w.-]+/g, "_")}.pdf`;
     pdf = { pdfBuffer: buffer, pdfFilename, totalAmount: totalAmount.toFixed(2) };
     const url = await PurchaseTeamService.storePOPdf({ po_basic_sno, po_no, pdfBuffer: buffer, pdfFilename });
-    return { ...pdf, pdfUrl: signFileUrl(url) };
+    return { ...pdf, storedUrl: url, pdfUrl: signFileUrl(url) };
   } catch (error) {
     console.error(`Service PO dispatch: PDF failed for PO ${po_no}:`, error.message);
     return pdf;
@@ -115,7 +115,7 @@ async function dispatchServicePo(po_basic_sno) {
     }
     contact = { ...(contact ?? {}), email: contact?.email || info.vendor_email };
 
-    const { pdfBuffer, pdfFilename, pdfUrl, totalAmount: pdfTotal } = await preparePoPdf(po_basic_sno, info.po_no);
+    const { pdfBuffer, pdfFilename, pdfUrl, storedUrl, totalAmount: pdfTotal } = await preparePoPdf(po_basic_sno, info.po_no);
     // The message's total matches the PDF's (with GST); without a PDF, qty x rate as before.
     const totalAmount = pdfTotal ?? (Number(info.rate_amount) * Number(info.qty)).toFixed(2);
     const companyName = info.vendor_name || "Supplier";
@@ -131,14 +131,23 @@ async function dispatchServicePo(po_basic_sno) {
     });
     if (!result.sent) console.error(`Service PO dispatch: ${result.channel} to supplier failed for PO ${info.po_no}: ${result.reason}`);
 
-    await repo.logPOSentToSupplier(po_basic_sno, info.created_by || "SYSTEM", "Service PO auto-issued and emailed to supplier.");
+    const via = result.channel === "WHATSAPP" ? "WhatsApp" : "E-mail";
+    await PurchaseTeamService.recordPoSend({
+      po_basic_sno, po_no: info.po_no, po_pdf_url: storedUrl, sent_by: info.created_by || "SYSTEM",
+      channel: result.channel, requested: result.requested, to: result.to, sent: result.sent, reason: result.reason,
+    });
+    if (result.sent) {
+      await repo.logPOSentToSupplier(po_basic_sno, info.created_by || "SYSTEM", `Service PO auto-issued and sent to supplier by ${via}.`);
+    }
 
     if (info.created_by) {
       const result = await createInAppNotification({
         ecno: info.created_by,
-        type: "success",
-        title: "Service PO sent to supplier",
-        message: `PO ${info.po_no} for Agreement ${info.agreement_no} was sent to ${info.vendor_name || "the supplier"}.`,
+        type: result.sent ? "success" : "warning",
+        title: result.sent ? "Service PO sent to supplier" : "Service PO not sent to supplier",
+        message: result.sent
+          ? `PO ${info.po_no} for Agreement ${info.agreement_no} was sent to ${info.vendor_name || "the supplier"} by ${via}.`
+          : `PO ${info.po_no} for Agreement ${info.agreement_no} could not be sent to ${info.vendor_name || "the supplier"}: ${result.reason || "unknown reason"}.`,
         data: { po_basic_sno, agreement_sno: info.agreement_sno },
       });
       if (!result.sent) {

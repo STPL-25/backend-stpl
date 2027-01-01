@@ -16,11 +16,12 @@ const repo = {
 };
 const sendPoToSupplier = jest.fn();
 const storePOPdf = jest.fn();
+const recordPoSend = jest.fn();
 
 jest.unstable_mockModule("../src/ServiceAgreement/repository/ServiceAgreement.repository.js", () => ({
   default: class { constructor() { return repo; } },
 }));
-jest.unstable_mockModule("../src/PurchaseTeam/services/PurchaseTeam.service.js", () => ({ default: { storePOPdf } }));
+jest.unstable_mockModule("../src/PurchaseTeam/services/PurchaseTeam.service.js", () => ({ default: { storePOPdf, recordPoSend } }));
 jest.unstable_mockModule("../src/Utils/Notify/notifyClient.js", () => ({
   createInAppNotification: jest.fn().mockResolvedValue({ sent: true }),
   notifySupplier: jest.fn().mockResolvedValue({ sent: true }),
@@ -65,6 +66,18 @@ describe("Service PO PDF", () => {
     expect(sent.whatsapp).toMatchObject({ pdfUrl: "https://app.example/dwl/po.pdf?sig=x", pdfFilename: "SVO-2026-0001.pdf", totalAmount: "1180.00" });
     expect(Buffer.isBuffer(sent.email.pdfBuffer)).toBe(true);
     expect(storePOPdf).toHaveBeenCalledWith(expect.objectContaining({ po_basic_sno: 9, po_no: "SVO-2026-0001" }));
+  });
+
+  it("logs where the PO went, with the stored (unsigned) PDF URL", async () => {
+    await dispatchServicePo(9);
+    expect(recordPoSend).toHaveBeenCalledWith(expect.objectContaining({ po_basic_sno: 9, po_pdf_url: "https://app.example/dwl/po.pdf" }));
+  });
+
+  it("writes no 'sent to supplier' history when the send fails", async () => {
+    sendPoToSupplier.mockResolvedValue({ sent: false, channel: "WHATSAPP", reason: "no number" });
+    await dispatchServicePo(9);
+    expect(recordPoSend).toHaveBeenCalledWith(expect.objectContaining({ sent: false, channel: "WHATSAPP" }));
+    expect(repo.logPOSentToSupplier).not.toHaveBeenCalled();
   });
 
   it("still sends the PO, without a PDF, when the PDF cannot be made", async () => {
